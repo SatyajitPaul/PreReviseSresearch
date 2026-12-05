@@ -39,7 +39,7 @@ Report findings ranked by severity. For each, give file:line, a concrete failure
 - Prefix Rust commands with `DEVELOPER_DIR=/Library/Developer/CommandLineTools`.
 - In a git worktree:
   - run `pnpm install`
-  - `export CARGO_TARGET_DIR=/Users/satyajit/MyMac/AiDevWith/PreReviseResearch/src-tauri/target`
+  - `export CARGO_TARGET_DIR=/Users/satyajit/MyMac/AiDevWith/PreReviseResearch/src-tauri/target-agents`
   - copy the Tectonic binary if needed: `mkdir -p src-tauri/binaries && cp /Users/satyajit/MyMac/AiDevWith/PreReviseResearch/src-tauri/binaries/tectonic-* src-tauri/binaries/`
 
 ## Definition of done

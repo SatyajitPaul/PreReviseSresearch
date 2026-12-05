@@ -31,3 +31,4 @@ src-tauri/binaries/tectonic-*
 # Claude Code
 .claude/worktrees/
 .claude/settings.local.json
+src-tauri/target-agents

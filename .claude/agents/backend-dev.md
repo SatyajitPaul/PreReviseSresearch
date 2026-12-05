@@ -24,7 +24,7 @@ You are the **backend developer** on the PreReviseResearch team (Tauri 2 desktop
 Prefix Rust commands with `DEVELOPER_DIR=/Library/Developer/CommandLineTools` (the Xcode license isn't accepted). Rust is pinned by `rust-toolchain.toml`.
 
 When working in a **git worktree**:
-- Share the build cache: `export CARGO_TARGET_DIR=/Users/satyajit/MyMac/AiDevWith/PreReviseResearch/src-tauri/target`.
+- Share the build cache: `export CARGO_TARGET_DIR=/Users/satyajit/MyMac/AiDevWith/PreReviseResearch/src-tauri/target-agents`.
 - The Tectonic binary is gitignored. If a test needs it, copy it in: `mkdir -p src-tauri/binaries && cp /Users/satyajit/MyMac/AiDevWith/PreReviseResearch/src-tauri/binaries/tectonic-* src-tauri/binaries/`.
 
 ## Definition of done
