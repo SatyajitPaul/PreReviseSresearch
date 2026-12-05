@@ -1,0 +1,116 @@
+import { invoke } from "@tauri-apps/api/core";
+import type {
+  AddResult,
+  Collection,
+  CompileResponse,
+  FileEntry,
+  ImportSummary,
+  PdfLocation,
+  Project,
+  SourceHit,
+  TemplateInfo,
+  Item,
+  ItemFilter,
+  ItemInput,
+  LibraryInfo,
+  OpenCheck,
+  PdfImport,
+  ReadStatus,
+  Settings,
+  Tag,
+} from "./types";
+
+// Typed wrappers around Tauri commands (see src-tauri/src/commands.rs).
+export const api = {
+  getSettings: () => invoke<Settings>("get_settings"),
+  saveSettings: (settings: Settings) => invoke<Settings>("save_settings", { settings }),
+
+  checkLibrary: (path: string) => invoke<OpenCheck>("check_library", { path }),
+  openLibrary: (path: string) => invoke<LibraryInfo>("open_library", { path }),
+  currentLibrary: () => invoke<LibraryInfo | null>("current_library"),
+  closeLibrary: () => invoke<void>("close_library"),
+
+  listItems: (filter: ItemFilter) => invoke<Item[]>("list_items", { filter }),
+  getItem: (id: number) => invoke<Item>("get_item", { id }),
+  createItem: (input: ItemInput) => invoke<AddResult>("create_item", { input }),
+  updateItem: (id: number, input: ItemInput) => invoke<Item>("update_item", { id, input }),
+  setItemStatus: (id: number, readStatus: ReadStatus, rating: number) =>
+    invoke<void>("set_item_status", { id, readStatus, rating }),
+  deleteItems: (ids: number[]) => invoke<void>("delete_items", { ids }),
+  lookupIdentifier: (input: string) => invoke<ItemInput>("lookup_identifier", { input }),
+  addByIdentifier: (input: string) => invoke<AddResult>("add_by_identifier", { input }),
+  importPdf: (args: {
+    path: string;
+    firstPagesText: string;
+    fulltext: string;
+    fallbackTitle: string;
+  }) => invoke<PdfImport>("import_pdf", args),
+  attachPdf: (itemId: number, path: string, fulltext: string) =>
+    invoke<Item>("attach_pdf", { itemId, path, fulltext }),
+  pdfAbsPath: (itemId: number) => invoke<string | null>("pdf_abs_path", { itemId }),
+
+  listTags: () => invoke<Tag[]>("list_tags"),
+  setItemTags: (itemId: number, tags: string[]) => invoke<void>("set_item_tags", { itemId, tags }),
+  addTagToItems: (itemIds: number[], tag: string) =>
+    invoke<void>("add_tag_to_items", { itemIds, tag }),
+
+  listCollections: () => invoke<Collection[]>("list_collections"),
+  createCollection: (name: string, parentId?: number | null) =>
+    invoke<number>("create_collection", { name, parentId: parentId ?? null }),
+  renameCollection: (id: number, name: string) => invoke<void>("rename_collection", { id, name }),
+  deleteCollection: (id: number) => invoke<void>("delete_collection", { id }),
+  addToCollection: (collectionId: number, itemIds: number[]) =>
+    invoke<void>("add_to_collection", { collectionId, itemIds }),
+  removeFromCollection: (collectionId: number, itemIds: number[]) =>
+    invoke<void>("remove_from_collection", { collectionId, itemIds }),
+
+  importReferences: (kind: "bibtex" | "csl" | "zotero", path: string, intoCollection?: string | null) =>
+    invoke<ImportSummary>("import_references", { kind, path, intoCollection: intoCollection ?? null }),
+  defaultZoteroPath: () => invoke<string | null>("default_zotero_path"),
+  exportBibtex: (itemIds: number[], path: string, includeAbstract = false) =>
+    invoke<number>("export_bibtex", { itemIds, path, includeAbstract }),
+  bibtexForItems: (itemIds: number[]) => invoke<string>("bibtex_for_items", { itemIds }),
+
+  // writing projects
+  listTemplates: () => invoke<TemplateInfo[]>("list_templates"),
+  listProjects: () => invoke<Project[]>("list_projects"),
+  getProject: (id: number) => invoke<Project>("get_project", { id }),
+  createProject: (title: string, template: string, venue: string) =>
+    invoke<Project>("create_project", { title, template, venue }),
+  updateProject: (p: Pick<Project, "id" | "title" | "venue" | "deadline" | "mainFile">) =>
+    invoke<Project>("update_project", {
+      id: p.id,
+      title: p.title,
+      venue: p.venue,
+      deadline: p.deadline,
+      mainFile: p.mainFile,
+    }),
+  deleteProject: (id: number) => invoke<void>("delete_project", { id }),
+  listProjectFiles: (id: number) => invoke<FileEntry[]>("list_project_files", { id }),
+  readProjectFile: (id: number, path: string) => invoke<string>("read_project_file", { id, path }),
+  writeProjectFile: (id: number, path: string, content: string) =>
+    invoke<void>("write_project_file", { id, path, content }),
+  createProjectEntry: (id: number, path: string, isDir: boolean) =>
+    invoke<void>("create_project_entry", { id, path, isDir }),
+  renameProjectEntry: (id: number, from: string, to: string) =>
+    invoke<void>("rename_project_entry", { id, from, to }),
+  deleteProjectEntry: (id: number, path: string) =>
+    invoke<void>("delete_project_entry", { id, path }),
+  importIntoProject: (id: number, source: string, destDir: string) =>
+    invoke<string>("import_into_project", { id, source, destDir }),
+  compileProject: (id: number, quick = false) =>
+    invoke<CompileResponse>("compile_project", { id, quick }),
+  importProjectBib: (id: number, path: string) =>
+    invoke<ImportSummary>("import_project_bib", { id, path }),
+  synctexForward: (id: number, path: string, line: number) =>
+    invoke<PdfLocation | null>("synctex_forward", { id, path, line }),
+  synctexInverse: (id: number, page: number, x: number, y: number) =>
+    invoke<SourceHit | null>("synctex_inverse", { id, page, x, y }),
+  tectonicAvailable: () => invoke<boolean>("tectonic_available"),
+};
+
+export function errorMessage(e: unknown): string {
+  if (typeof e === "string") return e;
+  if (e instanceof Error) return e.message;
+  return JSON.stringify(e);
+}

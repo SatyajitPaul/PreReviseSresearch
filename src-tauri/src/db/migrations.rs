@@ -1,0 +1,169 @@
+use rusqlite_migration::{Migrations, M};
+
+/// Schema migrations. Never edit a shipped migration; append a new one.
+pub fn migrations() -> Migrations<'static> {
+    Migrations::new(vec![M::up(V1)])
+}
+
+const V1: &str = r#"
+CREATE TABLE items (
+    id           INTEGER PRIMARY KEY,
+    citekey      TEXT NOT NULL UNIQUE,
+    item_type    TEXT NOT NULL DEFAULT 'article',
+    title        TEXT NOT NULL DEFAULT '',
+    authors      TEXT NOT NULL DEFAULT '[]',   -- JSON [{given, family}]
+    year         INTEGER,
+    venue        TEXT NOT NULL DEFAULT '',
+    volume       TEXT NOT NULL DEFAULT '',
+    issue        TEXT NOT NULL DEFAULT '',
+    pages        TEXT NOT NULL DEFAULT '',
+    publisher    TEXT NOT NULL DEFAULT '',
+    doi          TEXT,
+    arxiv_id     TEXT,
+    url          TEXT NOT NULL DEFAULT '',
+    abstract     TEXT NOT NULL DEFAULT '',
+    extra        TEXT NOT NULL DEFAULT '{}',   -- JSON of unmapped BibTeX fields
+    pdf_path     TEXT,                         -- relative to library root
+    read_status  TEXT NOT NULL DEFAULT 'unread', -- unread | reading | read
+    rating       INTEGER NOT NULL DEFAULT 0,
+    fulltext     TEXT NOT NULL DEFAULT '',
+    added_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+    modified_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
+CREATE UNIQUE INDEX items_doi   ON items(lower(doi)) WHERE doi IS NOT NULL;
+CREATE UNIQUE INDEX items_arxiv ON items(arxiv_id)   WHERE arxiv_id IS NOT NULL;
+
+CREATE TABLE tags (
+    id    INTEGER PRIMARY KEY,
+    name  TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    color TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE item_tags (
+    item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    tag_id  INTEGER NOT NULL REFERENCES tags(id)  ON DELETE CASCADE,
+    PRIMARY KEY (item_id, tag_id)
+);
+
+CREATE TABLE collections (
+    id        INTEGER PRIMARY KEY,
+    name      TEXT NOT NULL,
+    parent_id INTEGER REFERENCES collections(id) ON DELETE CASCADE
+);
+CREATE TABLE collection_items (
+    collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+    item_id       INTEGER NOT NULL REFERENCES items(id)       ON DELETE CASCADE,
+    PRIMARY KEY (collection_id, item_id)
+);
+
+CREATE TABLE annotations (
+    id         INTEGER PRIMARY KEY,
+    item_id    INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    page       INTEGER NOT NULL,
+    kind       TEXT NOT NULL DEFAULT 'highlight',  -- highlight | note | area
+    color      TEXT NOT NULL DEFAULT 'yellow',
+    rects      TEXT NOT NULL DEFAULT '[]',          -- JSON, PDF user-space coords
+    quote      TEXT NOT NULL DEFAULT '',
+    comment    TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
+CREATE INDEX annotations_item ON annotations(item_id, page);
+
+CREATE TABLE projects (
+    id          INTEGER PRIMARY KEY,
+    slug        TEXT NOT NULL UNIQUE,
+    title       TEXT NOT NULL,
+    venue       TEXT NOT NULL DEFAULT '',
+    stage       TEXT NOT NULL DEFAULT 'idea',
+    deadline    TEXT,
+    main_file   TEXT NOT NULL DEFAULT 'main.tex',
+    created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
+
+CREATE TABLE notes (
+    id          INTEGER PRIMARY KEY,
+    item_id     INTEGER REFERENCES items(id)    ON DELETE CASCADE,
+    project_id  INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+    body        TEXT NOT NULL DEFAULT '',
+    created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+    modified_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
+CREATE TABLE project_items (
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    item_id    INTEGER NOT NULL REFERENCES items(id)    ON DELETE CASCADE,
+    PRIMARY KEY (project_id, item_id)
+);
+CREATE TABLE stage_history (
+    id         INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    stage      TEXT NOT NULL,
+    at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+    note       TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE review_rounds (
+    id          INTEGER PRIMARY KEY,
+    project_id  INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    round_no    INTEGER NOT NULL,
+    received_at TEXT,
+    due_at      TEXT,
+    decision    TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE review_comments (
+    id          INTEGER PRIMARY KEY,
+    round_id    INTEGER NOT NULL REFERENCES review_rounds(id) ON DELETE CASCADE,
+    position    INTEGER NOT NULL DEFAULT 0,
+    reviewer    TEXT NOT NULL DEFAULT '',
+    text        TEXT NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'open',  -- open | addressed | rebutted
+    response    TEXT NOT NULL DEFAULT '',
+    linked_file TEXT,
+    linked_line INTEGER
+);
+
+-- Full-text search across item metadata, PDF text, annotations and notes.
+CREATE VIRTUAL TABLE search_fts USING fts5(
+    kind UNINDEXED, ref_id UNINDEXED, item_id UNINDEXED,
+    title, body,
+    tokenize = 'unicode61 remove_diacritics 2'
+);
+
+CREATE TRIGGER items_ai AFTER INSERT ON items BEGIN
+    INSERT INTO search_fts(kind, ref_id, item_id, title, body)
+    VALUES ('item', new.id, new.id, new.title,
+            new.authors || ' ' || new.venue || ' ' || new.abstract || ' ' || new.citekey || ' ' || new.fulltext);
+END;
+CREATE TRIGGER items_au AFTER UPDATE ON items BEGIN
+    DELETE FROM search_fts WHERE kind = 'item' AND ref_id = old.id;
+    INSERT INTO search_fts(kind, ref_id, item_id, title, body)
+    VALUES ('item', new.id, new.id, new.title,
+            new.authors || ' ' || new.venue || ' ' || new.abstract || ' ' || new.citekey || ' ' || new.fulltext);
+END;
+CREATE TRIGGER items_ad AFTER DELETE ON items BEGIN
+    DELETE FROM search_fts WHERE item_id = old.id;
+END;
+
+CREATE TRIGGER ann_ai AFTER INSERT ON annotations BEGIN
+    INSERT INTO search_fts(kind, ref_id, item_id, title, body)
+    VALUES ('annotation', new.id, new.item_id, '', new.quote || ' ' || new.comment);
+END;
+CREATE TRIGGER ann_au AFTER UPDATE ON annotations BEGIN
+    DELETE FROM search_fts WHERE kind = 'annotation' AND ref_id = old.id;
+    INSERT INTO search_fts(kind, ref_id, item_id, title, body)
+    VALUES ('annotation', new.id, new.item_id, '', new.quote || ' ' || new.comment);
+END;
+CREATE TRIGGER ann_ad AFTER DELETE ON annotations BEGIN
+    DELETE FROM search_fts WHERE kind = 'annotation' AND ref_id = old.id;
+END;
+
+CREATE TRIGGER notes_ai AFTER INSERT ON notes WHEN new.item_id IS NOT NULL BEGIN
+    INSERT INTO search_fts(kind, ref_id, item_id, title, body)
+    VALUES ('note', new.id, new.item_id, '', new.body);
+END;
+CREATE TRIGGER notes_au AFTER UPDATE ON notes BEGIN
+    DELETE FROM search_fts WHERE kind = 'note' AND ref_id = old.id;
+    INSERT INTO search_fts(kind, ref_id, item_id, title, body)
+    SELECT 'note', new.id, new.item_id, '', new.body WHERE new.item_id IS NOT NULL;
+END;
+CREATE TRIGGER notes_ad AFTER DELETE ON notes BEGIN
+    DELETE FROM search_fts WHERE kind = 'note' AND ref_id = old.id;
+END;
+"#;

@@ -1,0 +1,101 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Calm, paper-like palette. Accent is a deep ink blue. */
+@theme {
+  --color-bg: #f7f6f3;
+  --color-panel: #ffffff;
+  --color-sunken: #efede8;
+  --color-line: #e3e0d9;
+  --color-ink: #1f2328;
+  --color-muted: #6b6f76;
+  --color-accent: #2f5aa8;
+  --color-accent-soft: #e4ebf7;
+  --color-danger: #b42318;
+  --color-ok: #1f7a4d;
+  --color-warn: #a15c07;
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-serif: "Iowan Old Style", "Charter", Georgia, serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+:root {
+  --cm-keyword: #2f5aa8;
+  --cm-env: #8a3fa0;
+  --cm-atom: #b35c00;
+  --cm-bracket: #8a8f98;
+  --cm-comment: #8b8f96;
+  --cm-math: #1f7a4d;
+  --cm-number: #b35c00;
+  --cm-arg: #1f2328;
+}
+
+.dark {
+  --color-bg: #16181c;
+  --color-panel: #1d2025;
+  --color-sunken: #121417;
+  --color-line: #2c3038;
+  --color-ink: #e6e6e3;
+  --color-muted: #9aa0a8;
+  --color-accent: #7ea2e6;
+  --color-accent-soft: #24304a;
+  --color-danger: #f0776c;
+  --color-ok: #5cc28d;
+  --color-warn: #e0a64a;
+  --cm-keyword: #8fb3f0;
+  --cm-env: #d4a2e6;
+  --cm-atom: #e8a85c;
+  --cm-bracket: #7d838c;
+  --cm-comment: #737a84;
+  --cm-math: #7fd1a3;
+  --cm-number: #e8a85c;
+  --cm-arg: #e6e6e3;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+input,
+textarea,
+[contenteditable] {
+  user-select: text;
+}
+
+::selection {
+  background: var(--color-accent-soft);
+}
+
+*:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+/* Thin scrollbars on both WebKit (macOS) and WebView2 (Windows). */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line) transparent;
+}
+
+@keyframes fadeout {
+  0%,
+  60% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}

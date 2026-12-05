@@ -1,0 +1,184 @@
+// Mirrors the serde types in src-tauri. Keep in sync.
+
+export interface Author {
+  given: string;
+  family: string;
+}
+
+export interface ItemInput {
+  citekey?: string | null;
+  itemType: string;
+  title: string;
+  authors: Author[];
+  year?: number | null;
+  venue: string;
+  volume: string;
+  issue: string;
+  pages: string;
+  publisher: string;
+  doi?: string | null;
+  arxivId?: string | null;
+  url: string;
+  abstract: string;
+  extra?: Record<string, unknown>;
+}
+
+export interface Item extends Omit<ItemInput, "citekey"> {
+  id: number;
+  citekey: string;
+  pdfPath: string | null;
+  readStatus: ReadStatus;
+  rating: number;
+  addedAt: string;
+  modifiedAt: string;
+  tags: string[];
+  collectionIds: number[];
+}
+
+export type ReadStatus = "unread" | "reading" | "read";
+
+export interface ItemFilter {
+  collectionId?: number | null;
+  tag?: string | null;
+  readStatus?: ReadStatus | null;
+  query?: string | null;
+  unfiled?: boolean;
+}
+
+export interface Tag {
+  id: number;
+  name: string;
+  color: string;
+  count: number;
+}
+
+export interface Collection {
+  id: number;
+  name: string;
+  parentId: number | null;
+  count: number;
+}
+
+export interface LibraryInfo {
+  root: string;
+  item_count: number;
+  project_count: number;
+}
+
+export interface Settings {
+  libraryPath: string | null;
+  recentLibraries: string[];
+  theme: "light" | "dark" | "system";
+  crossrefEmail: string;
+  compileOnSave: boolean;
+  editorFontSize: number;
+  vimMode: boolean;
+}
+
+export interface OpenCheck {
+  exists: boolean;
+  isLibrary: boolean;
+  lock: { host: string; since: string } | null;
+}
+
+export interface AddResult {
+  item: Item;
+  duplicate: boolean;
+}
+
+export interface PdfImport extends AddResult {
+  matchedBy: "doi" | "arxiv" | "none";
+}
+
+export const ITEM_TYPES: { value: string; label: string }[] = [
+  { value: "article", label: "Journal article" },
+  { value: "inproceedings", label: "Conference paper" },
+  { value: "book", label: "Book" },
+  { value: "incollection", label: "Book chapter" },
+  { value: "phdthesis", label: "PhD thesis" },
+  { value: "mastersthesis", label: "Master's thesis" },
+  { value: "techreport", label: "Technical report" },
+  { value: "misc", label: "Preprint / other" },
+];
+
+export function emptyInput(): ItemInput {
+  return {
+    itemType: "article",
+    title: "",
+    authors: [],
+    year: null,
+    venue: "",
+    volume: "",
+    issue: "",
+    pages: "",
+    publisher: "",
+    doi: null,
+    arxivId: null,
+    url: "",
+    abstract: "",
+  };
+}
+
+// ---------- writing projects ----------
+
+export interface Project {
+  id: number;
+  slug: string;
+  title: string;
+  venue: string;
+  stage: string;
+  deadline: string | null;
+  mainFile: string;
+  createdAt: string;
+  dir: string;
+}
+
+export interface TemplateInfo {
+  id: string;
+  name: string;
+  description: string;
+}
+
+export interface FileEntry {
+  path: string;
+  isDir: boolean;
+  size: number;
+}
+
+export interface Problem {
+  severity: "error" | "warning" | "info";
+  file: string | null;
+  line: number | null;
+  message: string;
+}
+
+export interface CompileResponse {
+  success: boolean;
+  pdfPath: string | null;
+  problems: Problem[];
+  output: string;
+  durationMs: number;
+  missingCitations: string[];
+}
+
+export interface PdfLocation {
+  page: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface SourceHit {
+  path: string;
+  line: number;
+}
+
+export interface ImportSummary {
+  total: number;
+  added: number;
+  duplicates: number;
+  pdfsAttached: number;
+  collectionsCreated: number;
+  errors: string[];
+}

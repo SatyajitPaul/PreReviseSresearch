@@ -1,0 +1,96 @@
+mod commands;
+mod db;
+mod error;
+mod library;
+mod project_commands;
+mod projects;
+mod settings;
+
+use commands::AppState;
+use std::path::PathBuf;
+use tauri::{Manager, RunEvent};
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let settings = settings::Settings::load();
+    // Re-open the last library unless another machine holds its lock.
+    let library = settings
+        .library_path
+        .as_ref()
+        .map(PathBuf::from)
+        .filter(|p| db::Library::is_library(p) && db::Library::check_lock(p).is_none())
+        .and_then(|p| db::Library::open(&p).ok());
+
+    let state = AppState {
+        library: std::sync::Mutex::new(library),
+        settings: std::sync::Mutex::new(settings),
+    };
+
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .manage(state)
+        .invoke_handler(tauri::generate_handler![
+            commands::get_settings,
+            commands::save_settings,
+            commands::check_library,
+            commands::open_library,
+            commands::current_library,
+            commands::close_library,
+            commands::list_items,
+            commands::get_item,
+            commands::create_item,
+            commands::update_item,
+            commands::set_item_status,
+            commands::delete_items,
+            commands::lookup_identifier,
+            commands::add_by_identifier,
+            commands::import_pdf,
+            commands::attach_pdf,
+            commands::pdf_abs_path,
+            commands::list_tags,
+            commands::set_item_tags,
+            commands::add_tag_to_items,
+            commands::list_collections,
+            commands::create_collection,
+            commands::rename_collection,
+            commands::delete_collection,
+            commands::add_to_collection,
+            commands::remove_from_collection,
+            commands::import_references,
+            commands::default_zotero_path,
+            commands::export_bibtex,
+            commands::bibtex_for_items,
+            project_commands::list_templates,
+            project_commands::list_projects,
+            project_commands::get_project,
+            project_commands::create_project,
+            project_commands::update_project,
+            project_commands::delete_project,
+            project_commands::list_project_files,
+            project_commands::read_project_file,
+            project_commands::write_project_file,
+            project_commands::create_project_entry,
+            project_commands::rename_project_entry,
+            project_commands::delete_project_entry,
+            project_commands::import_into_project,
+            project_commands::compile_project,
+            project_commands::synctex_forward,
+            project_commands::synctex_inverse,
+            project_commands::tectonic_available,
+            project_commands::import_project_bib,
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building PreReviseResearch");
+
+    app.run(|handle, event| {
+        if let RunEvent::Exit = event {
+            let state = handle.state::<AppState>();
+            let lib = state.library.lock().ok().and_then(|mut g| g.take());
+            if let Some(lib) = lib {
+                lib.close();
+            }
+        }
+    });
+}
