@@ -2,7 +2,7 @@ use rusqlite_migration::{Migrations, M};
 
 /// Schema migrations. Never edit a shipped migration; append a new one.
 pub fn migrations() -> Migrations<'static> {
-    Migrations::new(vec![M::up(V1), M::up(V2)])
+    Migrations::new(vec![M::up(V1), M::up(V2), M::up(V3)])
 }
 
 const V1: &str = r#"
@@ -171,4 +171,16 @@ END;
 /// M4: remember the reading position of each item's PDF.
 const V2: &str = r#"
 ALTER TABLE items ADD COLUMN last_page INTEGER NOT NULL DEFAULT 1;
+"#;
+
+/// Only re-index an item when a searchable column changes, so saving the reading
+/// position or status/rating doesn't rewrite the full-text row.
+const V3: &str = r#"
+DROP TRIGGER items_au;
+CREATE TRIGGER items_au AFTER UPDATE OF title, authors, venue, abstract, citekey, fulltext ON items BEGIN
+    DELETE FROM search_fts WHERE kind = 'item' AND ref_id = old.id;
+    INSERT INTO search_fts(kind, ref_id, item_id, title, body)
+    VALUES ('item', new.id, new.id, new.title,
+            new.authors || ' ' || new.venue || ' ' || new.abstract || ' ' || new.citekey || ' ' || new.fulltext);
+END;
 "#;

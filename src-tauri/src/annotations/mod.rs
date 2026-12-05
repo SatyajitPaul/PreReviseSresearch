@@ -603,4 +603,64 @@ mod impl_tests {
         assert!(lib.list_annotations(id).unwrap().is_empty());
         assert!(lib.get_item_note(id).unwrap().is_none());
     }
+
+    fn fts_count(lib: &Library, kind: &str, item_id: i64) -> i64 {
+        lib.conn
+            .query_row(
+                "SELECT count(*) FROM search_fts WHERE kind = ?1 AND item_id = ?2",
+                params![kind, item_id],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    fn item_fts_rowid(lib: &Library, item_id: i64) -> i64 {
+        lib.conn
+            .query_row(
+                "SELECT rowid FROM search_fts WHERE kind = 'item' AND item_id = ?1",
+                [item_id],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn item_reindexes_on_title_and_fulltext_change() {
+        let (lib, id) = lib_with_item();
+        let input = ItemInput {
+            citekey: Some(lib.get_item(id).unwrap().citekey),
+            title: "Gradient Descent Revisited".into(),
+            ..Default::default()
+        };
+        lib.update_item(id, input).unwrap();
+        assert_eq!(search(&lib, "revisited"), 1);
+        assert_eq!(search(&lib, "attention"), 0);
+
+        lib.set_item_pdf(id, Some("pdfs/x.pdf"), "ocelot habitats")
+            .unwrap();
+        assert_eq!(search(&lib, "ocelot"), 1);
+        lib.set_item_pdf(id, Some("pdfs/x.pdf"), "lynx").unwrap();
+        assert_eq!(search(&lib, "ocelot"), 0);
+        assert_eq!(search(&lib, "lynx"), 1);
+        assert_eq!(fts_count(&lib, "item", id), 1);
+    }
+
+    #[test]
+    fn non_search_updates_do_not_touch_fts() {
+        let (lib, id) = lib_with_item();
+        let mut h = input(id, 1, "highlight", vec![rect(0.0, 0.0, 1.0, 1.0)]);
+        h.quote = "capybara".into();
+        lib.create_annotation(h).unwrap();
+        let rowid_before = item_fts_rowid(&lib, id);
+        for p in 1..=50 {
+            lib.set_last_page(id, p).unwrap();
+        }
+        lib.set_item_status(id, "read", 4).unwrap();
+        assert_eq!(fts_count(&lib, "item", id), 1);
+        assert_eq!(fts_count(&lib, "annotation", id), 1);
+        // Same rowid: the row was never deleted and re-inserted.
+        assert_eq!(item_fts_rowid(&lib, id), rowid_before);
+        assert_eq!(search(&lib, "capybara"), 1);
+        assert_eq!(search(&lib, "attention"), 1);
+    }
 }
