@@ -1,6 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AddResult,
+  Annotation,
+  AnnotationInput,
+  ItemNote,
   Collection,
   CompileResponse,
   FileEntry,
@@ -70,6 +73,22 @@ export const api = {
   exportBibtex: (itemIds: number[], path: string, includeAbstract = false) =>
     invoke<number>("export_bibtex", { itemIds, path, includeAbstract }),
   bibtexForItems: (itemIds: number[]) => invoke<string>("bibtex_for_items", { itemIds }),
+
+  // reader: annotations & notes (docs/contracts/m4-reader.md)
+  listAnnotations: (itemId: number) => invoke<Annotation[]>("list_annotations", { itemId }),
+  createAnnotation: (input: AnnotationInput) => invoke<Annotation>("create_annotation", { input }),
+  updateAnnotation: (id: number, changes: { color?: string | null; comment?: string | null }) =>
+    invoke<Annotation>("update_annotation", {
+      id,
+      color: changes.color ?? null,
+      comment: changes.comment ?? null,
+    }),
+  deleteAnnotation: (id: number) => invoke<void>("delete_annotation", { id }),
+  getItemNote: (itemId: number) => invoke<ItemNote | null>("get_item_note", { itemId }),
+  saveItemNote: (itemId: number, body: string) => invoke<ItemNote>("save_item_note", { itemId, body }),
+  setLastPage: (itemId: number, page: number) => invoke<void>("set_last_page", { itemId, page }),
+  exportAnnotationsMarkdown: (itemId: number) =>
+    invoke<string>("export_annotations_markdown", { itemId }),
 
   // writing projects
   listTemplates: () => invoke<TemplateInfo[]>("list_templates"),

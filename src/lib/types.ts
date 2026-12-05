@@ -27,6 +27,8 @@ export interface Item extends Omit<ItemInput, "citekey"> {
   id: number;
   citekey: string;
   pdfPath: string | null;
+  /** 1-based page the reader was last on. */
+  lastPage: number;
   readStatus: ReadStatus;
   rating: number;
   addedAt: string;
@@ -181,4 +183,40 @@ export interface ImportSummary {
   pdfsAttached: number;
   collectionsCreated: number;
   errors: string[];
+}
+
+// ---------- reader: annotations & notes (contract: docs/contracts/m4-reader.md) ----------
+
+/** PDF user-space points, origin bottom-left (pdf.js convention), normalised x1<=x2, y1<=y2. */
+export interface Rect {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+export type AnnotationKind = "highlight" | "note" | "area";
+export type AnnotationColor = "yellow" | "green" | "blue" | "pink" | "purple";
+export const ANNOTATION_COLORS: AnnotationColor[] = ["yellow", "green", "blue", "pink", "purple"];
+
+export interface Annotation {
+  id: number;
+  itemId: number;
+  /** 1-based */
+  page: number;
+  kind: AnnotationKind;
+  color: AnnotationColor;
+  rects: Rect[];
+  quote: string;
+  comment: string;
+  createdAt: string;
+}
+
+export type AnnotationInput = Omit<Annotation, "id" | "createdAt">;
+
+export interface ItemNote {
+  id: number;
+  itemId: number;
+  body: string;
+  modifiedAt: string;
 }
