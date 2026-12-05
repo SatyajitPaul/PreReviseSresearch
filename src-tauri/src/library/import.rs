@@ -63,6 +63,7 @@ impl Library {
         Ok(id)
     }
 
+    #[allow(clippy::type_complexity)]
     fn ingest_all(
         &self,
         incoming: Vec<Incoming>,
