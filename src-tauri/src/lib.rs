@@ -5,6 +5,8 @@ mod library;
 mod project_commands;
 mod projects;
 mod settings;
+mod annotations;
+mod annotation_commands;
 
 use commands::AppState;
 use std::path::PathBuf;
@@ -80,6 +82,14 @@ pub fn run() {
             project_commands::synctex_inverse,
             project_commands::tectonic_available,
             project_commands::import_project_bib,
+            annotation_commands::list_annotations,
+            annotation_commands::create_annotation,
+            annotation_commands::update_annotation,
+            annotation_commands::delete_annotation,
+            annotation_commands::get_item_note,
+            annotation_commands::save_item_note,
+            annotation_commands::set_last_page,
+            annotation_commands::export_annotations_markdown,
         ])
         .build(tauri::generate_context!())
         .expect("error while building PreReviseResearch");

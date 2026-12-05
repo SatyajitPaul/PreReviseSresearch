@@ -2,7 +2,7 @@ use rusqlite_migration::{Migrations, M};
 
 /// Schema migrations. Never edit a shipped migration; append a new one.
 pub fn migrations() -> Migrations<'static> {
-    Migrations::new(vec![M::up(V1)])
+    Migrations::new(vec![M::up(V1), M::up(V2)])
 }
 
 const V1: &str = r#"
@@ -166,4 +166,9 @@ END;
 CREATE TRIGGER notes_ad AFTER DELETE ON notes BEGIN
     DELETE FROM search_fts WHERE kind = 'note' AND ref_id = old.id;
 END;
+"#;
+
+/// M4: remember the reading position of each item's PDF.
+const V2: &str = r#"
+ALTER TABLE items ADD COLUMN last_page INTEGER NOT NULL DEFAULT 1;
 "#;

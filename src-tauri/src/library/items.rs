@@ -59,12 +59,14 @@ pub struct Item {
     pub rating: i64,
     pub added_at: String,
     pub modified_at: String,
+    /// 1-based page the reader was last on.
+    pub last_page: i64,
     pub tags: Vec<String>,
     pub collection_ids: Vec<i64>,
 }
 
 const ITEM_COLS: &str = "id, citekey, item_type, title, authors, year, venue, volume, issue, pages, \
-    publisher, doi, arxiv_id, url, abstract, extra, pdf_path, read_status, rating, added_at, modified_at";
+    publisher, doi, arxiv_id, url, abstract, extra, pdf_path, read_status, rating, added_at, modified_at, last_page";
 
 fn row_to_item(r: &Row) -> rusqlite::Result<Item> {
     let authors: String = r.get(4)?;
@@ -91,6 +93,7 @@ fn row_to_item(r: &Row) -> rusqlite::Result<Item> {
         rating: r.get(18)?,
         added_at: r.get(19)?,
         modified_at: r.get(20)?,
+        last_page: r.get(21)?,
         tags: vec![],
         collection_ids: vec![],
     })
