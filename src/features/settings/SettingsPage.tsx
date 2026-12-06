@@ -1,11 +1,14 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+import { CheckCircle2, ExternalLink, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
+import appIcon from "@/assets/app-icon.svg";
 import { Button, Field, Input, Select } from "@/components/ui";
 import { toast } from "@/components/toast";
 import { api, errorMessage } from "@/lib/ipc";
 import { keys, useLibrary, useSaveSettings, useSettings } from "@/lib/queries";
 import type { Settings } from "@/lib/types";
+import { appVersion, checkForUpdate, releasesUrl, useUpdater } from "@/lib/updater";
 
 export function SettingsPage() {
   const { data: settings } = useSettings();
@@ -119,8 +122,79 @@ export function SettingsPage() {
         <Button variant="primary" onClick={onSave} disabled={save.isPending}>
           Save settings
         </Button>
+
+        <div className="mt-10">
+          <AboutUpdates />
+        </div>
       </div>
     </div>
+  );
+}
+
+function AboutUpdates() {
+  const [version, setVersion] = useState<string | null>(null);
+  const phase = useUpdater((s) => s.phase);
+  const update = useUpdater((s) => s.update);
+  const error = useUpdater((s) => s.error);
+  const lastChecked = useUpdater((s) => s.lastChecked);
+  // Only report "up to date" after a check the user started on this screen.
+  const [checkedHere, setCheckedHere] = useState(false);
+
+  useEffect(() => {
+    appVersion().then(setVersion);
+  }, []);
+
+  async function onCheck() {
+    setCheckedHere(true);
+    // A dismissed version should show again when the user asks explicitly.
+    useUpdater.setState({ dismissed: null });
+    await checkForUpdate().catch(() => {});
+  }
+
+  const checking = phase === "checking";
+  let status: React.ReactNode = null;
+  if (checking) status = <span className="text-muted">Checking for updates…</span>;
+  else if (phase === "error" && error)
+    status = <span className="text-danger">Couldn't check for updates: {error}</span>;
+  else if (update)
+    status = (
+      <span className="text-accent">
+        Version {update.version} is available. Use the update card to install it.
+      </span>
+    );
+  else if (checkedHere && lastChecked)
+    status = (
+      <span className="flex items-center gap-1 text-ok">
+        <CheckCircle2 size={13} /> You're up to date
+      </span>
+    );
+
+  return (
+    <Section title="About & updates">
+      <div className="rounded-lg border border-line bg-sunken/50 p-3">
+        <div className="flex items-center gap-3">
+          <img src={appIcon} alt="" draggable={false} className="h-12 w-12" />
+          <div>
+            <div className="font-semibold">PreReviseResearch</div>
+            <div className="text-[12px] text-muted">Version {version ?? "…"}</div>
+          </div>
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <Button size="sm" onClick={onCheck} disabled={checking}>
+            <RefreshCw size={12} className={checking ? "animate-spin" : undefined} />
+            Check for updates
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => openUrl(releasesUrl())}>
+            <ExternalLink size={12} /> Release notes
+          </Button>
+        </div>
+        {status && (
+          <div className="mt-2 text-[12px]" role="status" aria-live="polite">
+            {status}
+          </div>
+        )}
+      </div>
+    </Section>
   );
 }
 
