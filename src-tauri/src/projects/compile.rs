@@ -34,7 +34,8 @@ pub fn tectonic_path() -> Option<PathBuf> {
         if let Ok(entries) = std::fs::read_dir(&bin) {
             for e in entries.flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
-                if name.starts_with("tectonic-") {
+                // binaries/ may hold sidecars for several platforms; skip the other OS's.
+                if name.starts_with("tectonic-") && name.ends_with(".exe") == cfg!(windows) {
                     return Some(e.path());
                 }
             }

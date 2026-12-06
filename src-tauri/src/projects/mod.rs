@@ -15,7 +15,6 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-#[allow(dead_code)] // used by the tracker (milestone 7)
 pub const STAGES: &[&str] = &[
     "idea",
     "drafting",
