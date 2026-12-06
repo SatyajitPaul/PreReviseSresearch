@@ -2,6 +2,8 @@
 
 A Tauri 2 desktop app (macOS + Windows) for research students. It manages a local-first paper library, reads and annotates PDFs, writes LaTeX with a live PDF preview, and tracks submission and revision. See `README.md` for features and milestone status.
 
+> **New session? Read `docs/ROADMAP.md` first.** It has what's done, the open release item, the full M7 (tracker) spec, the backlog and handoff notes. Feature contracts live in `docs/contracts/`.
+
 ## Commands (this machine)
 ```sh
 export PATH=/usr/local/bin:$PATH                              # Homebrew node is broken; Node 20 lives here

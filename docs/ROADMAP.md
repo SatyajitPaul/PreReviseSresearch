@@ -1,0 +1,132 @@
+# PreReviseResearch: roadmap and handoff
+
+**Start here in a new chat.** This file holds the source of truth for what is built, what is left, and how to continue. Read `CLAUDE.md` first for commands, environment workarounds and the **team workflow**: lead (main session) plus the `backend-dev`, `frontend-dev` and `test-engineer` agents working in parallel git worktrees. Every feature-sized task must use that workflow.
+
+Last updated: 2026-12-06, at `main` = `822fe73`.
+
+---
+
+## 1. Status at a glance
+
+| # | Milestone | Status | Notes |
+|---|---|---|---|
+| M1 | Scaffold, SQLite + migrations, library-folder wizard, settings | ✅ Done | |
+| M2 | Library: DOI/arXiv add, PDF drop with ID detection, tags, collections, FTS search | ✅ Done | |
+| M3 | Import/export: BibTeX, CSL-JSON, direct Zotero (`zotero.sqlite`), BibTeX export | ✅ Done | Zotero tested only against a schema fixture, never a real library |
+| M4 | Built-in PDF reader: highlights, sticky notes, areas, notes, last page, Markdown export | ✅ Done | Contract: `docs/contracts/m4-reader.md`. **Not yet exercised by the user in the app.** |
+| M5 | LaTeX editor: projects, 6 templates, Tectonic compile, PDF preview, problems panel | ✅ Done | |
+| M6 | SyncTeX both ways, `\cite` autocomplete from library, auto bibliography | ✅ Done | Writes library entries to the file named in `\bibliography{…}`, never touches hand-written `.bib` |
+| **M7** | **Submission and revision tracker** | ⏳ **Next** | Full spec in §3. DB tables already exist. |
+| M8 | App icon, auto-updater, release CI (macOS + Windows) | ✅ Built, 🟡 first release not yet green | See §2. Contract: `docs/contracts/m8-release.md` |
+
+Tests at `822fe73`: **75 Rust** (`cargo test`, 1 ignored manual test), **170 Vitest**, clippy `-D warnings` clean, `tsc` clean.
+
+---
+
+## 2. Open item: finish the first release (do this before M7)
+
+- **Repo:** https://github.com/SatyajitPaul/PreReviseSresearch (public). The spelling "Sresearch" is the real name.
+- **Release run #1** (v0.1.1, commit `27181d9`) failed:
+  - **Windows:** "Fetch the Tectonic sidecar" failed because `renameSync` can't move a file across drives (temp is on `C:`, the checkout on `D:`). **Fixed in `822fe73`**, which copies instead.
+  - **Intel macOS:** "Build and upload" failed after about 212 s. This is **probably the missing `TAURI_SIGNING_PRIVATE_KEY` secret**, unconfirmed because logs need a GitHub login.
+- **Release run #2** (v0.1.2, commit `822fe73`) was queued behind run #1.
+- **What to do:**
+  1. Confirm with the user that the repo secret `TAURI_SIGNING_PRIVATE_KEY` is set. It holds the contents of `~/.tauri/prereviseresearch.key`.
+     - The key has an empty password. **Don't** create `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; GitHub rejects empty secrets, and a missing secret becomes an empty string.
+     - The user must keep this key backed up. Losing it means installed apps can never auto-update again.
+  2. Check the latest run: `curl -s https://api.github.com/repos/SatyajitPaul/PreReviseSresearch/actions/runs?per_page=3`, plus `/jobs` for each run. Failed step names and annotations are public; full logs aren't, so ask the user to paste them.
+     - If builds fail, fix the cause, push again (every push to `main` publishes `0.1.<run_number>`), or use **"Re-run failed jobs"**. `create-release` reuses the existing draft.
+  3. Once a run succeeds:
+     - Check that the release `v0.1.N` is published and marked latest.
+     - Check that `https://github.com/SatyajitPaul/PreReviseSresearch/releases/latest/download/latest.json` lists `darwin-aarch64`, `darwin-x86_64` and `windows-x86_64`, each with a signature.
+  4. **End-to-end update test:**
+     1. The user installs v0.1.N. It's unsigned:
+        - macOS: right-click → Open, or `xattr -cr /Applications/PreReviseResearch.app`.
+        - Windows: SmartScreen → More info → Run anyway.
+     2. Push any commit.
+     3. After that release publishes, the app shows the update banner within 10 s of starting (or via Settings → About & updates → Check for updates).
+     4. Update & restart should install and relaunch.
+- **How the pipeline works** (`.github/workflows/release.yml`):
+  1. `check`: reuses `ci.yml` (frontend on ubuntu, Rust on macOS).
+  2. `create-release`: an idempotent draft, tag `v<MAJOR.MINOR from package.json>.<run_number>`, guarded to `main`/`master`.
+  3. `build` matrix: `aarch64-apple-darwin`, `x86_64-apple-darwin` (cross-compiled), `x86_64-pc-windows-msvc`. `tauri-action` runs with `includeUpdaterJson: false`.
+  4. `publish`: rebuilds `latest.json` from the uploaded `.sig` assets, fails if any platform is missing, then un-drafts the release.
+  - Optional Apple and Windows signing secrets are exported only if they're set.
+- **Code signing:** builds are unsigned for now (macOS ad-hoc `signingIdentity: "-"`). To add it later, set the secrets listed in the README section "Releases & updates": `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`, `WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD`. No code changes are needed.
+
+---
+
+## 3. M7: submission and revision tracker (next feature, team job)
+
+**Goal:** take each paper from idea to acceptance in one place: stage, deadlines, review rounds, reviewer comments with responses, a generated response letter, and version snapshots with diffs.
+
+### Already in place (reuse it)
+- **Tables from migration V1** (`src-tauri/src/db/migrations.rs`), so no new tables are needed for the core:
+  - `projects`: `stage`, `deadline`, `venue`
+  - `stage_history` (`project_id`, `stage`, `at`, `note`). A "drafting" row is inserted on project creation in `projects/mod.rs` → `create_project`.
+  - `review_rounds` (`project_id`, `round_no`, `received_at`, `due_at`, `decision`)
+  - `review_comments` (`round_id`, `position`, `reviewer`, `text`, `status` open|addressed|rebutted, `response`, `linked_file`, `linked_line`)
+- **Stage list:** `pub const STAGES` in `src-tauri/src/projects/mod.rs`: idea, drafting, internal_review, submitted, under_review, revise, resubmitted, accepted, rejected. It's currently `#[allow(dead_code)]`. Labels are in `STAGE_LABEL` in `src/features/write/ProjectsPage.tsx`.
+- **Placeholder route:** `/tracker` renders `ComingSoon` in `src/App.tsx`, with a Tracker rail icon in `src/app/Shell.tsx`.
+- **Existing project API:** `update_project` (title, venue, deadline, main_file) in `project_commands.rs`.
+
+### Scope
+1. **Kanban board** (`/tracker`):
+   - Columns per stage, cards for projects (title, venue, deadline badge with days left and red when overdue, open-comment count).
+   - Drag a card to change its stage. This writes `projects.stage` plus a `stage_history` row with an optional note prompt.
+2. **Project tracker page** (`/tracker/:projectId`, also linked from the Write workspace header):
+   - A timeline from `stage_history`.
+   - Venue and deadline editing.
+   - Review rounds as a list.
+3. **Review round:**
+   - Paste or import reviewer text, auto-split into comments, then let the user edit, merge or split. Splitting rules: "Reviewer 1/2/#", numbered items `1.` `(1)` `R1.2`, otherwise paragraphs.
+   - Per comment: status, response editor, and **link to source**: pick a file and line; double-click opens the Write workspace at that line. Reuse `openFile(path, line)` in `src/features/write/Workspace.tsx`, via a route param or query, e.g. `/write/:id?file=main.tex&line=120`.
+   - Progress: N of M addressed.
+4. **Response letter:**
+   - Generate `reviews/round-<n>/response.tex` in the project folder from the comments and responses, as a LaTeX template with reviewer comments in quote boxes and responses below.
+   - Compile it with the existing Tectonic pipeline. `projects::compile::compile(root, main_file, quick, on_line)` accepts any main file.
+   - Show it in the existing `PdfPreview`.
+5. **Snapshots** (git per project): add the crate `git2`, with `vendored-libgit2` so Windows CI needs no system libgit2.
+   - Automatic snapshot (commit) on every stage change ("Submitted v1", "Resubmitted v2"), plus a manual "Snapshot now".
+   - Snapshot list, side-by-side text diff of `.tex` files between any two snapshots, and restore.
+   - **Remember:** the project dir lives inside the user's library folder, which may be synced by iCloud/Dropbox. Keep `.git` per project, and `build/` is already in each project's `.gitignore`.
+6. **Deadline notifications:** `tauri-plugin-notification` for 7 days, 1 day and the day of `deadline` and `due_at`, checked on start-up and hourly.
+
+### Suggested contract split (lead writes `docs/contracts/m7-tracker.md` first)
+- **backend-dev:**
+  - `tracker` module: `set_project_stage(id, stage, note)`, `list_stage_history`, review round CRUD, comment CRUD plus `split_review_text(text) -> Vec<CommentDraft>` (pure, testable), `generate_response_letter(round_id) -> path`.
+  - `snapshots` module (git2): `snapshot(project_id, message)`, `list_snapshots`, `diff(project_id, a, b) -> Vec<FileDiff>`, `restore(project_id, commit)`.
+  - Notification scheduling.
+  - Make all slow commands `async`.
+- **frontend-dev:** the Kanban board (HTML5 DnD; on Windows, check that it works with Tauri's drag-drop handler, or use pointer events), the project tracker page, the round and comment editor, the diff viewer, and deep links into the Write workspace.
+- **test-engineer:**
+  - Tests from the contract: the review-text splitter (many real reviewer formats), stage transition plus history, letter generation (exact LaTeX snippets), snapshot, diff and restore round-trips on a temp dir.
+  - Phase 2 review plus performance check.
+
+---
+
+## 4. Backlog (smaller items, roughly by value)
+- **Reader → paper:** an "Insert quote into paper" action from a highlight. It inserts `\cite{key}` plus the quote at the cursor of an open Write project.
+- **Editor chunk size:** the `Workspace` chunk is about 564 kB, over Vite's 500 kB warning but under the team budget of 600 kB. Lazy-load CodeMirror's language and search extras.
+- **PDF preview in the editor** has no text selection. Reuse the reader's TextLayer.
+- **Big-PDF check:** open a 1,000-page PDF at a saved `lastPage` and confirm the reader lands there and stays put (L1 lazy page sizes). Pages of mixed sizes are the most likely trouble spot.
+- **Real Zotero import test** on an actual `~/Zotero/zotero.sqlite`.
+- **Windows drag-and-drop:** library rows dragged onto sidebar collections may not work while Tauri's native file-drop is on. "Add to…" exists as a workaround.
+- **Bibliography tools:** biblatex/biber isn't supported (a Tectonic limitation), so templates use natbib/BibTeX. Consider an offline Tectonic bundle for first-run without internet.
+- **PDF annotations:** optionally write them back into the PDF file.
+- **Cleanup:**
+  - Unused template files `src/App.css`, `src/assets/react.svg`, `public/tauri.svg`, `public/vite.svg`.
+  - Old agent worktrees under `.claude/worktrees/` (about 1.3 GB, all merged). Remove with `git worktree remove <path>` after asking the user. Some hold untracked scratch files whose deletion was held by permissions.
+  - `src-tauri/target-agents/`, an APFS clone of the build cache that agents use. Keep it for the team workflow.
+- **Out of scope by user decision:** AI features (v1 is "No AI") and Linux builds.
+
+---
+
+## 5. Environment reminders (this Mac)
+- `export PATH=/usr/local/bin:$PATH`: Homebrew node is broken (missing libsimdutf), so use Node 20.11. **pnpm only.**
+- `export DEVELOPER_DIR=/Library/Developer/CommandLineTools`: the Xcode license isn't accepted.
+- Rust is pinned to 1.100.1 by `rust-toolchain.toml`. Vite is pinned to 6.x.
+- The dev app is `pnpm tauri dev`. Worktree agents build with `CARGO_TARGET_DIR=<repo>/src-tauri/target-agents`, so they never clobber the running dev binary.
+- The user's library is at `~/MyMac/Study/Paper1Final` (schema v3). It has one project, `paper1`, an Overleaf paper with `Reference.bib`.
+- The updater private key is at `~/.tauri/prereviseresearch.key`. **Never print or commit it.** The public key is in `src-tauri/tauri.conf.json`.
+- Every push to `main` creates a public release that installed apps update to. Push deliberately.
