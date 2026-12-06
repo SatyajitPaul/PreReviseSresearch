@@ -113,6 +113,8 @@ export function useUpdateAnnotation(itemId: number) {
     onError: (_e, _v, ctx) => ctx && qc.setQueryData(key, ctx.prev),
     onSuccess: (updated) =>
       qc.setQueryData<Annotation[]>(key, (old = []) => old.map((a) => (a.id === updated.id ? updated : a))),
+    // Re-sync after success or rollback so a rollback can't drop concurrent creates.
+    onSettled: () => qc.invalidateQueries({ queryKey: key }),
   });
 }
 
@@ -136,7 +138,11 @@ export function useSaveItemNote(itemId: number) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (body: string) => api.saveItemNote(itemId, body),
-    onSuccess: (note) => qc.setQueryData<ItemNote | null>(keys.itemNote(itemId), note),
+    // Keep newer local text (typed while this save was in flight) over the server echo.
+    onSuccess: (note, body) =>
+      qc.setQueryData<ItemNote | null>(keys.itemNote(itemId), (old) =>
+        old && old.body !== body ? { ...note, body: old.body } : note,
+      ),
   });
 }
 
