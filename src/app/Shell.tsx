@@ -1,7 +1,9 @@
 import clsx from "clsx";
 import { BookOpen, KanbanSquare, PenLine, Settings } from "lucide-react";
 import { NavLink, Outlet } from "react-router-dom";
+import appIcon from "@/assets/app-icon.svg";
 import type { LibraryInfo } from "@/lib/types";
+import { UpdateBanner } from "./UpdateBanner";
 
 const NAV = [
   { to: "/library", label: "Library", icon: BookOpen },
@@ -14,12 +16,13 @@ export function Shell({ library }: { library: LibraryInfo }) {
   return (
     <div className="flex h-full">
       <nav className="flex w-[68px] shrink-0 flex-col items-center gap-1 border-r border-line bg-sunken py-3">
-        <div
-          className="mb-3 flex h-9 w-9 items-center justify-center rounded-lg bg-accent font-serif text-[15px] font-bold text-white dark:text-[#0f1420]"
+        <img
+          src={appIcon}
+          alt="PreReviseResearch"
           title={`PreReviseResearch: ${name}`}
-        >
-          Pr
-        </div>
+          draggable={false}
+          className="mb-2 h-11 w-11"
+        />
         {NAV.map(({ to, label, icon: Icon }) => (
           <RailLink key={to} to={to} label={label} icon={<Icon size={18} />} />
         ))}
@@ -29,6 +32,7 @@ export function Shell({ library }: { library: LibraryInfo }) {
       <main className="min-w-0 flex-1">
         <Outlet />
       </main>
+      <UpdateBanner />
     </div>
   );
 }

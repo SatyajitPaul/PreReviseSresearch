@@ -2,6 +2,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { FolderOpen, FolderPlus, Clock } from "lucide-react";
 import { useState } from "react";
+import appIcon from "@/assets/app-icon.svg";
 import { toast } from "@/components/toast";
 import { api, errorMessage } from "@/lib/ipc";
 import { keys, useSettings } from "@/lib/queries";
@@ -50,9 +51,12 @@ export function Welcome() {
     <div className="flex h-full items-center justify-center">
       <div className="w-[480px]">
         <div className="mb-8">
-          <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-accent font-serif text-xl font-bold text-white dark:text-[#0f1420]">
-            Pr
-          </div>
+          <img
+            src={appIcon}
+            alt=""
+            draggable={false}
+            className="-ml-2 mb-3 h-20 w-20"
+          />
           <h1 className="font-serif text-3xl font-semibold tracking-tight">PreReviseResearch</h1>
           <p className="mt-2 text-[14px] leading-relaxed text-muted">
             Collect papers, read and annotate them, write in LaTeX with a live PDF, and take each

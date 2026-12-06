@@ -19,6 +19,7 @@ import {
   PanelBottom,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { BEFORE_UPDATE_EVENT } from "@/lib/updater";
 import { Link, useParams } from "react-router-dom";
 import { Button, Kbd } from "@/components/ui";
 import { toast } from "@/components/toast";
@@ -205,6 +206,13 @@ export function Workspace() {
 
   // Flush pending saves when leaving the workspace.
   useEffect(() => () => void saveAll(), [saveAll]);
+
+  // Flush immediately before an app update installs and restarts.
+  useEffect(() => {
+    const onBeforeUpdate = () => void saveAll();
+    window.addEventListener(BEFORE_UPDATE_EVENT, onBeforeUpdate);
+    return () => window.removeEventListener(BEFORE_UPDATE_EVENT, onBeforeUpdate);
+  }, [saveAll]);
 
   // First compile when opening a project.
   useEffect(() => {

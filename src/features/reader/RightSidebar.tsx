@@ -1,6 +1,7 @@
 import clsx from "clsx";
 import { Copy, Download, Highlighter, SquareDashed, StickyNote, Trash2 } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { BEFORE_UPDATE_EVENT } from "@/lib/updater";
 import { save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
 import { toast } from "@/components/toast";
@@ -290,6 +291,13 @@ function NotesEditor({ itemId }: { itemId: number }) {
 
   // Save pending edits when leaving the tab or the reader.
   useEffect(() => () => flushRef.current(), []);
+
+  // Save pending edits immediately before an app update installs and restarts.
+  useEffect(() => {
+    const onBeforeUpdate = () => flushRef.current();
+    window.addEventListener(BEFORE_UPDATE_EVENT, onBeforeUpdate);
+    return () => window.removeEventListener(BEFORE_UPDATE_EVENT, onBeforeUpdate);
+  }, []);
 
   if (body === null) return <div className="p-4 text-[12px] text-muted">Loading…</div>;
 
