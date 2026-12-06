@@ -5,8 +5,15 @@ import { save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
 import { toast } from "@/components/toast";
 import { api, errorMessage } from "@/lib/ipc";
-import { useItemNote, useSaveItemNote } from "@/lib/queries";
-import { ANNOTATION_COLORS, type Annotation, type AnnotationColor, type Item } from "@/lib/types";
+import { useQueryClient } from "@tanstack/react-query";
+import { keys, useItemNote, useSaveItemNote } from "@/lib/queries";
+import {
+  ANNOTATION_COLORS,
+  type Annotation,
+  type AnnotationColor,
+  type Item,
+  type ItemNote,
+} from "@/lib/types";
 import { writeText } from "@/features/library/clipboard";
 import { hlColor, useReaderUi } from "./store";
 import { TabBtn } from "./LeftSidebar";
@@ -43,10 +50,10 @@ export function RightSidebar({
     try {
       await writeTextFile(path, md);
       toast.success("Notes exported");
-    } catch {
-      // fs:default has no write permission; fall back to the clipboard.
+    } catch (e) {
+      // Real write failure (disk, permissions): don't lose the export.
       await writeText(md);
-      toast.info("Couldn't write the file, so the Markdown was copied to the clipboard instead");
+      toast.error(`Couldn't save the file (${errorMessage(e)}). The Markdown was copied to the clipboard`);
     }
   }
 
@@ -253,6 +260,7 @@ const AnnotationCard = memo(function AnnotationCard({
 function NotesEditor({ itemId }: { itemId: number }) {
   const { data: note, isLoading } = useItemNote(itemId);
   const saveNote = useSaveItemNote(itemId);
+  const qc = useQueryClient();
   const [body, setBody] = useState<string | null>(null);
   const [status, setStatus] = useState<"idle" | "dirty" | "saving" | "saved">("idle");
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -291,8 +299,16 @@ function NotesEditor({ itemId }: { itemId: number }) {
         value={body}
         placeholder="Your notes on this paper: summary, method, critique, ideas…"
         onChange={(e) => {
-          setBody(e.target.value);
-          latest.current = e.target.value;
+          const text = e.target.value;
+          setBody(text);
+          latest.current = text;
+          // Keep the cache current so a quick tab switch remounts with this text, not stale data.
+          qc.setQueryData<ItemNote | null>(keys.itemNote(itemId), (old) => ({
+            id: old?.id ?? 0,
+            itemId,
+            modifiedAt: old?.modifiedAt ?? "",
+            body: text,
+          }));
           setStatus("dirty");
           clearTimeout(timer.current);
           timer.current = setTimeout(() => flushRef.current(), 800);

@@ -7,14 +7,20 @@ const THUMB_W = 120;
 
 type OutlineNode = Awaited<ReturnType<PDFDocumentProxy["getOutline"]>>[number];
 
+type Size = { w: number; h: number };
+
 export function LeftSidebar({
   doc,
   pages,
+  sizes,
+  getPage,
   currentPage,
   onGoto,
 }: {
   doc: PDFDocumentProxy;
-  pages: PDFPageProxy[];
+  pages: (PDFPageProxy | undefined)[];
+  sizes: Size[];
+  getPage: (index: number) => Promise<PDFPageProxy>;
   currentPage: number;
   onGoto: (page: number, pdfY?: number) => void;
 }) {
@@ -30,7 +36,13 @@ export function LeftSidebar({
         </TabBtn>
       </div>
       {tab === "thumbs" ? (
-        <Thumbnails pages={pages} currentPage={currentPage} onGoto={onGoto} />
+        <Thumbnails
+          pages={pages}
+          sizes={sizes}
+          getPage={getPage}
+          currentPage={currentPage}
+          onGoto={onGoto}
+        />
       ) : (
         <Outline doc={doc} onGoto={onGoto} />
       )}
@@ -54,10 +66,14 @@ export function TabBtn(props: { active: boolean; onClick: () => void; children: 
 
 function Thumbnails({
   pages,
+  sizes,
+  getPage,
   currentPage,
   onGoto,
 }: {
-  pages: PDFPageProxy[];
+  pages: (PDFPageProxy | undefined)[];
+  sizes: Size[];
+  getPage: (index: number) => Promise<PDFPageProxy>;
   currentPage: number;
   onGoto: (page: number) => void;
 }) {
@@ -72,10 +88,12 @@ function Thumbnails({
   return (
     <div ref={setRoot} className="min-h-0 flex-1 overflow-y-auto py-3">
       {root &&
-        pages.map((p, i) => (
+        sizes.map((size, i) => (
           <Thumb
             key={i}
-            page={p}
+            page={pages[i]}
+            size={size}
+            getPage={getPage}
             pageNumber={i + 1}
             active={currentPage === i + 1}
             root={root}
@@ -88,12 +106,16 @@ function Thumbnails({
 
 const Thumb = memo(function Thumb({
   page,
+  size,
+  getPage,
   pageNumber,
   active,
   root,
   onGoto,
 }: {
-  page: PDFPageProxy;
+  page: PDFPageProxy | undefined;
+  size: Size;
+  getPage: (index: number) => Promise<PDFPageProxy>;
   pageNumber: number;
   active: boolean;
   root: HTMLElement;
@@ -102,9 +124,13 @@ const Thumb = memo(function Thumb({
   const box = useRef<HTMLButtonElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [visible, setVisible] = useState(false);
-  const base = page.getViewport({ scale: 1 });
-  const scale = THUMB_W / base.width;
-  const h = base.height * scale;
+  const scale = THUMB_W / size.w;
+  const h = size.h * scale;
+
+  // Fetch the page proxy once the thumbnail comes near the viewport.
+  useEffect(() => {
+    if (visible && !page) getPage(pageNumber - 1).catch(() => {});
+  }, [visible, page, getPage, pageNumber]);
 
   useEffect(() => {
     const io = new IntersectionObserver(([e]) => setVisible(e.isIntersecting), {
@@ -117,7 +143,7 @@ const Thumb = memo(function Thumb({
 
   useEffect(() => {
     const c = canvas.current;
-    if (!c) return;
+    if (!c || !page) return;
     if (!visible) {
       c.width = 0;
       c.height = 0;

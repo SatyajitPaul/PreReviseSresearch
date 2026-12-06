@@ -19,15 +19,14 @@ import {
   StickyNote,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { openPath } from "@tauri-apps/plugin-opener";
-import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
+import type { PDFPageProxy } from "pdfjs-dist";
 import { Button, EmptyState } from "@/components/ui";
 import { toast } from "@/components/toast";
 import { api, errorMessage } from "@/lib/ipc";
-import { loadPdf } from "@/lib/pdf";
 import { authorShort } from "@/lib/format";
 import {
   useAnnotations,
@@ -51,6 +50,7 @@ import { findInPdf, type Hit } from "./find";
 import { PageView, type NewAnnotation } from "./PageView";
 import { LeftSidebar } from "./LeftSidebar";
 import { RightSidebar } from "./RightSidebar";
+import { usePdfDocument } from "./usePdfDocument";
 import { hlColor, useReaderUi, type Tool } from "./store";
 
 type Zoom = "fit" | number;
@@ -84,14 +84,6 @@ export default function ReaderPage() {
   return <Reader key={item.id} item={item} />;
 }
 
-interface Loaded {
-  doc: PDFDocumentProxy;
-  pages: PDFPageProxy[];
-  /** Page size at scale 1 (CSS px, rotation applied). */
-  sizes: { w: number; h: number }[];
-  absPath: string;
-}
-
 interface Popover {
   x: number;
   y: number;
@@ -102,8 +94,7 @@ interface Popover {
 function Reader({ item }: { item: Item }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const [loaded, setLoaded] = useState<Loaded | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const { pdf, error: loadError, pages, sizes, getPage } = usePdfDocument(item.id, item.lastPage || 1);
   const [zoom, setZoom] = useState<Zoom>("fit");
   const [width, setWidth] = useState(800);
   const [currentPage, setCurrentPage] = useState(Math.max(1, item.lastPage || 1));
@@ -142,32 +133,6 @@ function Reader({ item }: { item: Item }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.id]);
 
-  // ---------- load ----------
-  useEffect(() => {
-    let cancelled = false;
-    let doc: PDFDocumentProxy | null = null;
-    (async () => {
-      const abs = await api.pdfAbsPath(item.id);
-      if (!abs) throw new Error("The PDF file is missing from the library folder.");
-      doc = await loadPdf(abs);
-      const pages = await Promise.all(
-        Array.from({ length: doc.numPages }, (_, i) => doc!.getPage(i + 1)),
-      );
-      const sizes = pages.map((p) => {
-        const vp = p.getViewport({ scale: 1 });
-        return { w: vp.width, h: vp.height };
-      });
-      if (cancelled) return;
-      anchor.current = { index: Math.min(pages.length, Math.max(1, item.lastPage || 1)) - 1, frac: 0 };
-      setLoaded({ doc, pages, sizes, absPath: abs });
-    })().catch((e) => !cancelled && setLoadError(errorMessage(e)));
-    return () => {
-      cancelled = true;
-      doc?.destroy();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [item.id]);
-
   // ---------- layout ----------
   useLayoutEffect(() => {
     if (!scroller) return;
@@ -177,21 +142,22 @@ function Reader({ item }: { item: Item }) {
     return () => ro.disconnect();
   }, [scroller]);
 
-  const sizes = loaded?.sizes;
-  const maxW = useMemo(() => Math.max(1, ...(sizes ?? []).map((s) => s.w)), [sizes]);
+  const maxW = useMemo(() => sizes.reduce((m, s) => Math.max(m, s.w), 1), [sizes]);
   const scale = zoom === "fit" ? Math.max(0.25, (width - 2 * PAD) / maxW) : zoom;
 
   /** tops[i] = y of page i inside the scroll content; tops[n] = content height. */
   const tops = useMemo(() => {
     const t = [PAD];
-    for (const s of sizes ?? []) t.push(t[t.length - 1] + s.h * scale + PAD);
+    for (const s of sizes) t.push(t[t.length - 1] + s.h * scale + PAD);
     return t;
   }, [sizes, scale]);
   const layout = useRef({ tops, scale });
   layout.current = { tops, scale };
 
   /** The page (and fraction into it) at the top of the viewport, kept across zoom. */
-  const anchor = useRef({ index: 0, frac: 0 });
+  // Starts at the saved reading position. It is page-relative, so the view stays put
+  // while real page sizes replace the defaults.
+  const anchor = useRef({ index: Math.max(1, item.lastPage || 1) - 1, frac: 0 });
 
   const pageIndexAt = (y: number) => {
     const t = layout.current.tops;
@@ -227,39 +193,50 @@ function Reader({ item }: { item: Item }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scroller]);
 
-  // Persist the reading position (debounced).
+  // Persist the reading position (debounced), flushing a pending save on unmount or
+  // item change so a quick exit doesn't lose it.
   const firstPage = useRef(true);
+  const pendingPage = useRef<number | null>(null);
+  const saveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const setLastPageRef = useRef(setLastPage);
+  setLastPageRef.current = setLastPage;
+  const flushLastPage = useCallback(() => {
+    clearTimeout(saveTimer.current);
+    const p = pendingPage.current;
+    pendingPage.current = null;
+    if (p != null) setLastPageRef.current(p).catch(() => {});
+  }, []);
   useEffect(() => {
-    if (!loaded) return;
+    if (!pdf) return;
     if (firstPage.current) {
       firstPage.current = false;
       return;
     }
-    const t = setTimeout(() => setLastPage(currentPage).catch(() => {}), 1000);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentPage, loaded]);
+    pendingPage.current = currentPage;
+    clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(flushLastPage, 1000);
+  }, [currentPage, pdf, flushLastPage]);
+  useEffect(() => () => flushLastPage(), [item.id, flushLastPage]);
 
   // ---------- navigation ----------
   const gotoPage = useCallback(
-    (page: number, pdfY?: number) => {
-      if (!scroller || !loaded) return;
-      const n = Math.min(loaded.pages.length, Math.max(1, page));
-      const t = layout.current.tops;
-      let y = t[n - 1] - PAD / 2;
+    async (page: number, pdfY?: number) => {
+      if (!scroller || !pdf) return;
+      const n = Math.min(pdf.numPages, Math.max(1, page));
+      let dy = -PAD / 2;
       if (pdfY != null) {
-        const vp = loaded.pages[n - 1].getViewport({ scale: layout.current.scale });
-        y = t[n - 1] + vp.convertToViewportPoint(0, pdfY)[1] - 24;
+        const p = await getPage(n - 1).catch(() => null);
+        if (p) dy = p.getViewport({ scale: layout.current.scale }).convertToViewportPoint(0, pdfY)[1] - 24;
       }
-      scroller.scrollTo({ top: y });
+      scroller.scrollTo({ top: layout.current.tops[n - 1] + dy });
     },
-    [scroller, loaded],
+    [scroller, pdf, getPage],
   );
 
   const jumpToAnnotation = useCallback(
-    (a: Annotation) => {
-      if (!scroller || !loaded) return;
-      const page = loaded.pages[a.page - 1];
+    async (a: Annotation) => {
+      if (!scroller || !pdf) return;
+      const page = await getPage(a.page - 1).catch(() => null);
       if (!page) return;
       const vp = page.getViewport({ scale: layout.current.scale });
       const [r] = pdfRectsToCss(a.rects.slice(0, 1), vp);
@@ -267,7 +244,7 @@ function Reader({ item }: { item: Item }) {
       scroller.scrollTo({ top: y - scroller.clientHeight / 3, behavior: "smooth" });
       useReaderUi.getState().flashAnnotation(a.id);
     },
-    [scroller, loaded],
+    [scroller, pdf, getPage],
   );
 
   const onAnnotationClick = useCallback((id: number) => {
@@ -317,13 +294,14 @@ function Reader({ item }: { item: Item }) {
   /** Turn the current DOM selection into one highlight input per page. */
   function readSelection(): { inputs: Omit<AnnotationInput, "color">[]; quote: string; range: Range } | null {
     const sel = window.getSelection();
-    if (!sel || sel.isCollapsed || !sel.rangeCount || !content.current || !loaded) return null;
+    if (!sel || sel.isCollapsed || !sel.rangeCount || !content.current || !pdf) return null;
     const range = sel.getRangeAt(0);
     const pieces = selectionByPage(content.current, range);
     if (!pieces.length) return null;
     const inputs = pieces
+      .filter((p) => pages[p.page - 1]) // selections only exist on rendered pages
       .map((p) => {
-        const vp = loaded.pages[p.page - 1].getViewport({ scale: layout.current.scale });
+        const vp = pages[p.page - 1]!.getViewport({ scale: layout.current.scale });
         const box = p.pageEl.getBoundingClientRect();
         const rects = clientRectsToPdfRects(mergeLineRects(p.rects), box, vp);
         return {
@@ -407,7 +385,7 @@ function Reader({ item }: { item: Item }) {
   currentPageRef.current = currentPage;
 
   useEffect(() => {
-    if (!loaded || !findOpen) return;
+    if (!pdf || !findOpen) return;
     let cancelled = false;
     const q = query.trim();
     if (!q) {
@@ -417,7 +395,7 @@ function Reader({ item }: { item: Item }) {
     }
     const t = setTimeout(async () => {
       setSearching(true);
-      const all = await findInPdf(loaded.pages, q, () => cancelled, (partial) => !cancelled && setHits(partial));
+      const all = await findInPdf(pdf.numPages, getPage, q, () => cancelled, (partial) => !cancelled && setHits(partial));
       if (cancelled) return;
       setSearching(false);
       setHits(all);
@@ -430,18 +408,27 @@ function Reader({ item }: { item: Item }) {
       clearTimeout(t);
       setSearching(false);
     };
-  }, [query, loaded, findOpen]);
+  }, [query, pdf, findOpen, getPage]);
 
   useEffect(() => {
     const hit = findOpen ? hits[hitIndex] : undefined;
     useReaderUi.getState().setFindHit(hit ?? null);
-    if (!hit || !scroller || !loaded) return;
-    const vp = loaded.pages[hit.page - 1].getViewport({ scale: layout.current.scale });
-    const [r] = pdfRectsToCss(hit.rects.slice(0, 1), vp);
-    const y = layout.current.tops[hit.page - 1] + (r?.top ?? 0);
-    if (y < scroller.scrollTop + 40 || y > scroller.scrollTop + scroller.clientHeight - 60)
-      scroller.scrollTo({ top: y - scroller.clientHeight / 3 });
-  }, [hits, hitIndex, findOpen, scroller, loaded]);
+    if (!hit || !scroller || !pdf) return;
+    let cancelled = false;
+    getPage(hit.page - 1)
+      .then((page) => {
+        if (cancelled) return;
+        const vp = page.getViewport({ scale: layout.current.scale });
+        const [r] = pdfRectsToCss(hit.rects.slice(0, 1), vp);
+        const y = layout.current.tops[hit.page - 1] + (r?.top ?? 0);
+        if (y < scroller.scrollTop + 40 || y > scroller.scrollTop + scroller.clientHeight - 60)
+          scroller.scrollTo({ top: y - scroller.clientHeight / 3 });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [hits, hitIndex, findOpen, scroller, pdf, getPage]);
 
   const stepHit = (dir: 1 | -1) =>
     hits.length && setHitIndex((i) => (i + dir + hits.length) % hits.length);
@@ -522,9 +509,9 @@ function Reader({ item }: { item: Item }) {
   const onDelete = useCallback((id: number) => removeRef.current(id), []);
 
   const openExternal = () =>
-    loaded && openPath(loaded.absPath).catch((e) => toast.error(errorMessage(e)));
+    pdf && openPath(pdf.absPath).catch((e) => toast.error(errorMessage(e)));
 
-  const numPages = loaded?.pages.length ?? 0;
+  const numPages = pdf?.numPages ?? 0;
 
   return (
     <div className="flex h-full flex-col bg-bg">
@@ -612,8 +599,15 @@ function Reader({ item }: { item: Item }) {
       </header>
 
       <div className="flex min-h-0 flex-1">
-        {leftOpen && loaded && (
-          <LeftSidebar doc={loaded.doc} pages={loaded.pages} currentPage={currentPage} onGoto={gotoPage} />
+        {leftOpen && pdf && (
+          <LeftSidebar
+            doc={pdf.doc}
+            pages={pages}
+            sizes={sizes}
+            getPage={getPage}
+            currentPage={currentPage}
+            onGoto={gotoPage}
+          />
         )}
 
         <div className="relative min-w-0 flex-1 bg-sunken">
@@ -668,7 +662,7 @@ function Reader({ item }: { item: Item }) {
               <EmptyState icon={<FileText size={28} />} title="Couldn't open the PDF">
                 {loadError}
               </EmptyState>
-            ) : !loaded ? (
+            ) : !pdf ? (
               <div className="flex h-full items-center justify-center text-muted">Opening PDF…</div>
             ) : (
               <div
@@ -676,18 +670,29 @@ function Reader({ item }: { item: Item }) {
                 className="relative mx-auto flex w-max min-w-full flex-col items-center px-4"
                 style={{ gap: PAD, paddingTop: PAD, paddingBottom: PAD }}
               >
-                {loaded.pages.map((p, i) => (
-                  <PageView
-                    key={i}
-                    page={p}
-                    pageNumber={i + 1}
-                    scale={scale}
-                    root={scroller}
-                    annotations={byPage.get(i + 1) ?? EMPTY}
-                    onCreate={onPageCreate}
-                    onAnnotationClick={onAnnotationClick}
-                  />
-                ))}
+                {sizes.map((size, i) =>
+                  pages[i] ? (
+                    <PageView
+                      key={i}
+                      page={pages[i]!}
+                      pageNumber={i + 1}
+                      scale={scale}
+                      root={scroller}
+                      annotations={byPage.get(i + 1) ?? EMPTY}
+                      onCreate={onPageCreate}
+                      onAnnotationClick={onAnnotationClick}
+                    />
+                  ) : (
+                    <PagePlaceholder
+                      key={i}
+                      index={i}
+                      width={size.w * scale}
+                      height={size.h * scale}
+                      root={scroller}
+                      getPage={getPage}
+                    />
+                  ),
+                )}
                 {popover && (
                   <SelectionPopover
                     popover={popover}
@@ -717,6 +722,42 @@ function Reader({ item }: { item: Item }) {
 }
 
 const EMPTY: Annotation[] = [];
+
+/** A page whose proxy hasn't arrived yet: same footprint, fetched as soon as it nears the viewport. */
+const PagePlaceholder = memo(function PagePlaceholder({
+  index,
+  width,
+  height,
+  root,
+  getPage,
+}: {
+  index: number;
+  width: number;
+  height: number;
+  root: HTMLElement | null;
+  getPage: (i: number) => Promise<PDFPageProxy>;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = box.current;
+    if (!el || !root) return;
+    const io = new IntersectionObserver(
+      ([e]) => {
+        if (e.isIntersecting) getPage(index).catch(() => {});
+      },
+      { root, rootMargin: "1200px 0px" },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [index, root, getPage]);
+  return (
+    <div
+      ref={box}
+      className="shrink-0 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.12),0_4px_16px_rgba(0,0,0,0.06)]"
+      style={{ width, height }}
+    />
+  );
+});
 
 function SelectionPopover({
   popover,

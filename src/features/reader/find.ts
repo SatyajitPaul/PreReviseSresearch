@@ -65,7 +65,8 @@ function rectsFor(idx: IndexedPage, s: number, e: number): Rect[] {
 
 /** Search every page; `onProgress` streams hits as pages are indexed. */
 export async function findInPdf(
-  pages: PDFPageProxy[],
+  numPages: number,
+  getPage: (index: number) => Promise<PDFPageProxy>,
   query: string,
   isCancelled: () => boolean,
   onProgress: (hits: Hit[]) => void,
@@ -73,8 +74,11 @@ export async function findInPdf(
   const q = query.replace(/\s+/g, " ").trim().toLowerCase();
   const hits: Hit[] = [];
   if (!q) return hits;
-  for (let i = 0; i < pages.length; i++) {
-    const idx = await indexPage(pages[i]);
+  for (let i = 0; i < numPages; i++) {
+    const page = await getPage(i).catch(() => null);
+    if (isCancelled()) return hits;
+    if (!page) continue;
+    const idx = await indexPage(page);
     if (isCancelled()) return hits;
     for (let pos = idx.text.indexOf(q); pos >= 0; pos = idx.text.indexOf(q, pos + q.length)) {
       hits.push({ page: i + 1, rects: rectsFor(idx, pos, pos + q.length) });
