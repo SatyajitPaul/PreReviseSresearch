@@ -45,7 +45,5 @@ export async function extractPdfText(absPath: string, maxPages = 60): Promise<Ex
   }
 }
 
-export function fileStem(path: string): string {
-  const base = path.split(/[\\/]/).pop() ?? path;
-  return base.replace(/\.pdf$/i, "").replace(/[_-]+/g, " ").trim();
-}
+// Lives in format.ts so callers needn't load pdf.js; re-exported for existing imports.
+export { fileStem } from "./format";

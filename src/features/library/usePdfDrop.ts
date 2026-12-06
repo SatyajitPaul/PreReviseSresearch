@@ -2,7 +2,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useEffect, useState } from "react";
 import { toast } from "@/components/toast";
 import { api, errorMessage } from "@/lib/ipc";
-import { extractPdfText, fileStem } from "@/lib/pdf";
+import { fileStem } from "@/lib/format";
 import { useRefreshLibrary } from "@/lib/queries";
 import { useLibraryUi } from "./store";
 
@@ -10,6 +10,7 @@ import { useLibraryUi } from "./store";
 export async function importPdfFile(path: string) {
   let extracted = { firstPagesText: "", fulltext: "", title: "" };
   try {
+    const { extractPdfText } = await import("@/lib/pdf");
     extracted = await extractPdfText(path);
   } catch {
     // Unreadable/encrypted PDF: still import it with the filename as title.
