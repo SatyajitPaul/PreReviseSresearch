@@ -9,6 +9,7 @@ import { api, errorMessage } from "@/lib/ipc";
 import { keys, useLibrary, useSaveSettings, useSettings } from "@/lib/queries";
 import type { Settings } from "@/lib/types";
 import { appVersion, checkForUpdate, clearDismissed, releasesUrl, useUpdater } from "@/lib/updater";
+import { OfflineTexSection } from "./OfflineTexSection";
 
 export function SettingsPage() {
   const { data: settings } = useSettings();
@@ -122,6 +123,10 @@ export function SettingsPage() {
         <Button variant="primary" onClick={onSave} disabled={save.isPending}>
           Save settings
         </Button>
+
+        <div className="mt-10">
+          <OfflineTexSection />
+        </div>
 
         <div className="mt-10">
           <AboutUpdates />

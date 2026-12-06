@@ -109,7 +109,7 @@ Tests after M7: **159 Rust** (1 ignored manual test), **208 Vitest**, clippy `-D
 ## 4. Backlog (smaller items, roughly by value)
 - **Reader → paper:** an "Insert quote into paper" action from a highlight. It inserts `\cite{key}` plus the quote at the cursor of an open Write project.
 - **Editor chunk size:** the `Workspace` chunk is about 564 kB, over Vite's 500 kB warning but under the team budget of 600 kB. Lazy-load CodeMirror's language and search extras.
-- **PDF preview in the editor** has no text selection. Reuse the reader's TextLayer.
+- **PDF preview in the editor** *(✅ Done)*: Text selection enabled via pdf.js `TextLayer` alongside SyncTeX double-click jump.
 - **Big-PDF check:** open a 1,000-page PDF at a saved `lastPage` and confirm the reader lands there and stays put (L1 lazy page sizes). Pages of mixed sizes are the most likely trouble spot.
 - **Real Zotero import test** on an actual `~/Zotero/zotero.sqlite`.
 - **Windows drag-and-drop:** library rows dragged onto sidebar collections may not work while Tauri's native file-drop is on. "Add to…" exists as a workaround.
@@ -123,7 +123,61 @@ Tests after M7: **159 Rust** (1 ignored manual test), **208 Vitest**, clippy `-D
 
 ---
 
-## 5. Environment reminders (this Mac)
+## 5. Future Ideas & Product Roadmap (v0.2 → v1.0)
+
+PreReviseResearch v0.1.6+ already unifies **Library + PDF Reader + LaTeX Editor + Offline AI Detector + Research Hub** in one local-first app. The next leap is turning those connected pieces into workflows that no combination of Zotero + Overleaf + Notion + Grammarly can match — while keeping the app fast, private, and usable on low-spec laptops.
+
+### 5.1 Reading → Writing Synthesis (Biggest Daily Bottleneck)
+| Idea | Researcher Pain Point Solved | Offline / Low-Spec? | Complexity | Est. Time (AI team / Solo) |
+|---|---|---|---|---|
+| **Literature Comparison Matrix → LaTeX Table** *(✅ Done)* | Define columns (Method, Dataset, Metric, Pros, Limitations) across linked papers in the Hub, fill while reading, and one-click export a clean `booktabs` LaTeX table. | 100% offline, instant | Medium | 1.5–2.5 days / 1–1.5 wks |
+| **Reader → Editor Quote & Citation Bridge** *(✅ Done)* | Add "Send to paper…" on any highlight/note in PDF Reader to insert a quote/scaffold + `\cite{key}` into an open manuscript or its Quick Notes. | 100% offline | Low–Medium | 0.5–1 day / 1–2 days |
+| **Split-Pane Reference Reader in Editor** *(✅ Done)* | Open any linked Library PDF in the right pane alongside the LaTeX editor (toggling with the compiled PDF preview) to avoid constant alt-tabbing. | 100% offline | Medium | 1–2 days / 3–5 days |
+| **Interactive Library ↔ Manuscript Graph** *(✅ Done)* | Interactive local SVG graph (`/graph`) showing Manuscripts ↔ Cited/Linked Papers ↔ Collections with pan/zoom, filters (Cited, Unread, Uncited), search highlight, and inspector navigation. | 100% offline | Medium | 1.5–2.5 days / 1 wk |
+
+### 5.2 LaTeX Writing & Revision Superpowers (Overleaf-Killer UX)
+| Idea | Researcher Pain Point Solved | Offline / Low-Spec? | Complexity | Est. Time (AI team / Solo) |
+|---|---|---|---|---|
+| **One-Click Marked-Up Revision PDF (`latexdiff`)** *(✅ Done)* | Pure-Rust LaTeX-aware word-level red/blue diff between any two Git Snapshots (or snapshot vs current) compiled directly with Tectonic — no Perl/`latexdiff` install needed on Windows. | 100% offline (pure Rust) | High | 2–4 days / 1.5–2.5 wks |
+| **Acronym, Notation & Academic Style Auditor** *(✅ Done)* | Fast offline linter (`< 10 ms`) detecting undefined acronyms, mixed US/UK spelling, inconsistent `Fig.`/`Figure` labels, hyphenation drift, and duplicate words — surfaced in Problems panel (Style Audit tab) with one-click fixes. | 100% offline (`< 10 ms`) | Medium | 1–2 days / 4–6 days |
+| **Visual Table (CSV/Excel Paste) + Live Math Preview** *(✅ Done)* | Paste CSV/Excel → clean `booktabs` LaTeX table in Visual Table Builder; hover any `$...$`, `$$...$$`, `\[...\]`, or `equation`/`align` block for an instant zero-dependency local math preview. | 100% offline | Medium | 1.5–2.5 days / 1 wk |
+| **Venue Page-Limit & Budget Meter** *(✅ Done)* | Set a target page limit per paper (e.g. 8-page NeurIPS/ACL/IEEE); show live `7 / 8 pages` (body vs. references) in the editor status bar. | 100% offline | Low–Medium | 0.5–1 day / 2–3 days |
+| **Double-Blind Anonymizer & Submission Exporter** *(✅ Done)* | One-click "Export Submission Package": runs universal AI pre-check, scans for leaked author names/affiliations/emails/GitHub URLs, strips `%` comments, anonymizes authors, scrubs PDF metadata in-place, and zips clean source + PDF. | 100% offline | Medium–High | 1.5–3 days / 1–1.5 wks |
+| **Global Command Palette (`⌘P` / `Ctrl+P`)** *(✅ Done)* | Fast keyboard navigation across papers, `.tex` files, Hub tabs, Graph, and actions from anywhere in the app. | 100% offline | Low–Medium | 0.5–1 day / 2–3 days |
+
+### 5.3 Next-Gen Offline AI Detector & Privacy-First Pro Tier
+| Idea | Researcher Pain Point Solved | Offline / Low-Spec? | Complexity | Est. Time (AI team / Solo) |
+|---|---|---|---|---|
+| **Empirically Trained Academic `model.json` (v2)** | Train `scripts/ai_detector/train_model.py` on real open academic human-vs-LLM corpora (arXiv/ACL/PubMed vs. GPT-4/Claude/Gemini/Llama rewrites) while staying `< 400 KB`. | 100% offline (~30 ms CPU) | Medium–High | 2–3 days / 1–2 wks |
+| **Personal Writing Baseline Calibration** *(Skipped by design)* | Intentionally kept universal (no personal baseline tuning) so manuscripts are screened against standard submission AI detectors consistently. | 100% offline | — | — |
+| **Humanize & Academic Polish (Pro / BYOK / Local Ollama)** *(Deferred — Pro)* | Turn `Humanize (Pro · Soon)` into a side-by-side diff rewriter preserving `\cite{}`, `$math$`, and technical accuracy — supporting PreReviseResearch Pro, BYOK (Claude/OpenAI/Gemini), or 100% local Ollama. | Hybrid (local Ollama or cloud Pro) | High | 2–4 days (BYOK/Ollama) / 1–2 wks (full Pro billing/auth) |
+| **"Reviewer 2" Pre-Submission Simulator (Pro / BYOK)** *(Deferred — Pro)* | Generates a realistic mock peer review (Strengths, Weaknesses, Missing Baselines, Clarity) straight into a "Mock Review" round in Tracker to catch methodology gaps before submission. | Hybrid (local Ollama or cloud Pro) | Medium–High | 1.5–3 days / 1–1.5 wks |
+| **Library-Grounded Claim Citation Finder** *(✅ Done)* | Highlight a sentence in a draft → searches local Library FTS5 + weighted fields to recommend which saved papers support the claim. | 100% offline (BM25/FTS5) | Medium | 1–2 days / 4–6 days |
+
+### 5.4 Capture, Sync & Collaboration
+| Idea | Researcher Pain Point Solved | Offline / Low-Spec? | Complexity | Est. Time (AI team / Solo) |
+|---|---|---|---|---|
+| **Browser Connector Extension (Chrome / Edge / Firefox)** *(Deferred — Last)* | One-click save from arXiv, Google Scholar, IEEE Xplore, ACM DL, PubMed straight into PreReviseResearch via a local Tauri HTTP bridge (like Zotero Connector). | Local bridge | High | 3–5 days / 2–3 wks |
+| **Git Remote Sync (GitHub / GitLab / Overleaf Git)** *(✅ Done)* | Co-author manuscripts without Overleaf seats via `<project>/.git` (isolated from `.prr-snapshots/`) with remote URL/branch config, session-only HTTPS PAT / SSH support, Push, Pull, and conflict reporting. | Local + Git remote | High | 3–5 days / 2–3 wks |
+| **Zen Writing Mode & Daily Word Goals** *(✅ Done)* | Distraction-free full-screen LaTeX mode with daily word-count targets & streaks for thesis/dissertation momentum. | 100% offline | Low | 0.5–1 day / 2–3 days |
+| **Offline LaTeX Package Pack** *(✅ Done)* | Settings → Offline LaTeX Package Cache displays Tectonic cache size/files and provides one-click **Warm Offline TeX Cache** for common academic packages so first-time compilation works offline on flights/restricted networks. | 100% offline | Medium | 1–2 days / 3–5 days |
+
+### 5.5 Recommended Phased Delivery Plan
+
+- **Phase A — v0.2.0 ("Highest-ROI Core Leap")** · *~5–8 days with AI team / 3–4 weeks solo* · **Medium–High**
+  1. **One-Click Marked-Up Revision PDF (`latexdiff` from Snapshots)** — builds directly on existing `git2` snapshots + Tectonic pipeline.
+  2. **Literature Comparison Matrix → LaTeX `booktabs` Table** — turns the Research Hub Papers tab into a direct LaTeX synthesis workspace.
+  3. **Reader → Editor Quote & Citation Bridge** + **Acronym, Notation & Academic Style Auditor** — tightens the PDF-to-clean-LaTeX loop (both 100% offline and lightweight).
+- **Phase B — v0.3.0 ("Overleaf-Killer Editor & Submission Guardrails")** · *~5–8 days with AI team / 3–4 weeks solo* · **Medium**
+  - Global Command Palette (`⌘P`/`Ctrl+P`), Venue Page-Limit & Budget Meter, Visual Table (CSV/Excel Paste) + Live KaTeX Math Preview, Split-Pane Reference Reader, Double-Blind Anonymizer & Submission Exporter, Zen Writing Mode & Daily Word Goals.
+- **Phase C — v0.4.0 ("Smarter Offline Intelligence & Synthesis")** · *~5–8 days with AI team / 3–4 weeks solo* · **Medium–High**
+  - Empirically Trained Academic `model.json` (v2), Personal Writing Baseline Calibration, Library-Grounded Claim Citation Finder, Interactive Library ↔ Manuscript Graph, Offline LaTeX Package Pack.
+- **Phase D — v0.5.0–v1.0 ("Ecosystem, Collaboration & Privacy-First Pro")** · *~2–3 weeks with AI team / 6–10 weeks solo* · **High**
+  - Browser Connector Extension (Chrome/Edge/Firefox), Git Remote Sync (GitHub/GitLab/Overleaf Git), Humanize & Academic Polish (BYOK / Ollama / Pro), "Reviewer 2" Pre-Submission Simulator, plus macOS/Windows code signing.
+
+---
+
+## 6. Environment reminders (this Mac)
 - `export PATH=/usr/local/bin:$PATH`: Homebrew node is broken (missing libsimdutf), so use Node 20.11. **pnpm only.**
 - `export DEVELOPER_DIR=/Library/Developer/CommandLineTools`: the Xcode license isn't accepted.
 - Rust is pinned to 1.100.1 by `rust-toolchain.toml`. Vite is pinned to 6.x.

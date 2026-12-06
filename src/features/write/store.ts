@@ -14,6 +14,7 @@ interface WorkspaceState {
   liveLog: string[];
   pdfVersion: number; // bump to make the preview reload
   syncTarget: (PdfLocation & { nonce: number }) | null;
+  zenMode: boolean;
 
   reset: (projectId: number, mainFile: string) => void;
   open: (path: string) => void;
@@ -25,6 +26,7 @@ interface WorkspaceState {
   failCompile: (e: string) => void;
   appendLog: (line: string) => void;
   showInPdf: (loc: PdfLocation) => void;
+  setZenMode: (on: boolean) => void;
 }
 
 export const useWorkspace = create<WorkspaceState>((set) => ({
@@ -38,6 +40,7 @@ export const useWorkspace = create<WorkspaceState>((set) => ({
   liveLog: [],
   pdfVersion: 0,
   syncTarget: null,
+  zenMode: false,
 
   reset: (projectId, mainFile) =>
     set({
@@ -50,6 +53,7 @@ export const useWorkspace = create<WorkspaceState>((set) => ({
       compileError: null,
       liveLog: [],
       syncTarget: null,
+      zenMode: false,
     }),
   open: (path) =>
     set((s) => ({ tabs: s.tabs.includes(path) ? s.tabs : [...s.tabs, path], active: path })),
@@ -76,4 +80,5 @@ export const useWorkspace = create<WorkspaceState>((set) => ({
   failCompile: (e) => set({ compileStatus: "failed", compileError: e }),
   appendLog: (line) => set((s) => ({ liveLog: [...s.liveLog.slice(-200), line] })),
   showInPdf: (loc) => set({ syncTarget: { ...loc, nonce: Date.now() } }),
+  setZenMode: (on) => set({ zenMode: on }),
 }));

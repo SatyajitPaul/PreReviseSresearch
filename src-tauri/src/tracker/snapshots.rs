@@ -144,7 +144,11 @@ fn open_or_init(dir: &Path) -> AppResult<Repository> {
     if open_repo(dir)?.is_none() {
         let mut opts = RepositoryInitOptions::new();
         opts.bare(true).initial_head(BRANCH).no_reinit(true);
-        Repository::init_opts(gitdir(dir), &opts)?;
+        let repo = Repository::init_opts(gitdir(dir), &opts)?;
+        // Keep line endings byte-exact across macOS and Windows restores.
+        if let Ok(mut cfg) = repo.config() {
+            let _ = cfg.set_bool("core.autocrlf", false);
+        }
     }
     ensure_exclude(dir)?;
     open_repo(dir)?.ok_or_else(|| AppError::msg("Could not create the snapshot store"))

@@ -1,21 +1,38 @@
 import clsx from "clsx";
-import { Copy, Download, Highlighter, SquareDashed, StickyNote, Trash2 } from "lucide-react";
+import {
+  Copy,
+  Download,
+  FilePlus2,
+  Highlighter,
+  PenLine,
+  Send,
+  SquareDashed,
+  StickyNote,
+  Trash2,
+} from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { BEFORE_UPDATE_EVENT } from "@/lib/updater";
 import { save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
 import { toast } from "@/components/toast";
 import { api, errorMessage } from "@/lib/ipc";
 import { useQueryClient } from "@tanstack/react-query";
-import { keys, useItemNote, useSaveItemNote } from "@/lib/queries";
+import { keys, useItemNote, useProjects, useSaveItemNote } from "@/lib/queries";
 import {
   ANNOTATION_COLORS,
   type Annotation,
   type AnnotationColor,
   type Item,
   type ItemNote,
+  type Project,
 } from "@/lib/types";
 import { writeText } from "@/features/library/clipboard";
+import {
+  formatLatexQuote,
+  formatNoteQuote,
+  useQuoteBridge,
+} from "@/features/write/quoteBridge";
 import { hlColor, useReaderUi } from "./store";
 import { TabBtn } from "./LeftSidebar";
 
@@ -78,6 +95,7 @@ export function RightSidebar({
       </div>
       {tab === "annotations" ? (
         <AnnotationList
+          item={item}
           annotations={annotations}
           onJump={onJump}
           onRecolor={onRecolor}
@@ -92,12 +110,14 @@ export function RightSidebar({
 }
 
 function AnnotationList({
+  item,
   annotations,
   onJump,
   onRecolor,
   onComment,
   onDelete,
 }: {
+  item: Item;
   annotations: Annotation[];
   onJump: (a: Annotation) => void;
   onRecolor: (id: number, color: AnnotationColor) => void;
@@ -105,7 +125,44 @@ function AnnotationList({
   onDelete: (id: number) => void;
 }) {
   const selectedId = useReaderUi((s) => s.selectedId);
+  const { data: projects = [] } = useProjects();
+  const lastProjectId = useQuoteBridge((s) => s.lastProjectId);
+  const queueInsert = useQuoteBridge((s) => s.queueInsert);
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const [sendingId, setSendingId] = useState<number | null>(null);
   const list = useRef<HTMLDivElement>(null);
+
+  const orderedProjects = useMemo(() => {
+    if (lastProjectId == null) return projects;
+    return [...projects].sort((a, b) =>
+      a.id === lastProjectId ? -1 : b.id === lastProjectId ? 1 : 0,
+    );
+  }, [projects, lastProjectId]);
+
+  const sendToEditor = (project: Project, ann: Annotation) => {
+    const snippet = formatLatexQuote(item, ann);
+    queueInsert(project.id, snippet, item.citekey || item.title);
+    setSendingId(null);
+    navigate(`/write/${project.id}`);
+  };
+
+  const appendToNotes = async (project: Project, ann: Annotation) => {
+    setSendingId(null);
+    try {
+      const existing = await api.getProjectNote(project.id);
+      const addition = formatNoteQuote(item, ann);
+      const nextBody = existing?.body?.trim()
+        ? `${existing.body.trimEnd()}\n\n${addition}\n`
+        : `${addition}\n`;
+      await api.saveProjectNote(project.id, nextBody);
+      qc.invalidateQueries({ queryKey: keys.projectNote(project.id) });
+      toast.success(`Added to “${project.title}” Quick Notes`);
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
+  };
+
   const groups = useMemo(() => {
     const m = new Map<number, Annotation[]>();
     for (const a of annotations) {
@@ -139,8 +196,15 @@ function AnnotationList({
           {items.map((a) => (
             <AnnotationCard
               key={a.id}
+              item={item}
               a={a}
               selected={a.id === selectedId}
+              projects={orderedProjects}
+              lastProjectId={lastProjectId}
+              sendOpen={sendingId === a.id}
+              onToggleSend={() => setSendingId((cur) => (cur === a.id ? null : a.id))}
+              onSendToEditor={(p) => sendToEditor(p, a)}
+              onAppendToNotes={(p) => void appendToNotes(p, a)}
               onJump={onJump}
               onRecolor={onRecolor}
               onComment={onComment}
@@ -156,15 +220,29 @@ function AnnotationList({
 const KIND_ICON = { highlight: Highlighter, note: StickyNote, area: SquareDashed };
 
 const AnnotationCard = memo(function AnnotationCard({
+  item,
   a,
   selected,
+  projects,
+  lastProjectId,
+  sendOpen,
+  onToggleSend,
+  onSendToEditor,
+  onAppendToNotes,
   onJump,
   onRecolor,
   onComment,
   onDelete,
 }: {
+  item: Item;
   a: Annotation;
   selected: boolean;
+  projects: Project[];
+  lastProjectId: number | null;
+  sendOpen: boolean;
+  onToggleSend: () => void;
+  onSendToEditor: (p: Project) => void;
+  onAppendToNotes: (p: Project) => void;
   onJump: (a: Annotation) => void;
   onRecolor: (id: number, color: AnnotationColor) => void;
   onComment: (id: number, comment: string) => void;
@@ -180,7 +258,7 @@ const AnnotationCard = memo(function AnnotationCard({
       data-ann={a.id}
       onClick={() => onJump(a)}
       className={clsx(
-        "group mb-1.5 cursor-default rounded-lg border bg-panel p-2 text-[12.5px]",
+        "group relative mb-1.5 cursor-default rounded-lg border bg-panel p-2 text-[12.5px]",
         selected ? "border-accent" : "border-line hover:border-muted/40",
         pending && "opacity-60",
       )}
@@ -218,7 +296,7 @@ const AnnotationCard = memo(function AnnotationCard({
       <div
         className={clsx(
           "mt-1.5 flex items-center gap-1",
-          !selected && "opacity-0 group-hover:opacity-100 focus-within:opacity-100",
+          !selected && !sendOpen && "opacity-0 group-hover:opacity-100 focus-within:opacity-100",
         )}
         onClick={(e) => e.stopPropagation()}
       >
@@ -236,10 +314,28 @@ const AnnotationCard = memo(function AnnotationCard({
           />
         ))}
         <div className="flex-1" />
+        <button
+          type="button"
+          disabled={pending}
+          title="Send quote & citation to a manuscript or its Quick Notes"
+          onClick={onToggleSend}
+          className={clsx(
+            "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px]",
+            sendOpen
+              ? "bg-accent-soft text-accent"
+              : "text-muted hover:bg-sunken hover:text-ink",
+          )}
+        >
+          <Send size={11} /> Paper
+        </button>
         {a.quote && (
           <button
-            title="Copy quote"
-            onClick={() => writeText(a.quote).then(() => toast.success("Quote copied"))}
+            title="Copy quote with \cite"
+            onClick={() =>
+              writeText(formatLatexQuote(item, a)).then(() =>
+                toast.success("Quote & citation copied"),
+              )
+            }
             className="rounded p-1 text-muted hover:bg-sunken hover:text-ink"
           >
             <Copy size={12} />
@@ -254,6 +350,56 @@ const AnnotationCard = memo(function AnnotationCard({
           <Trash2 size={12} />
         </button>
       </div>
+      {sendOpen && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="mt-2 rounded-lg border border-line bg-sunken/90 p-2 text-[11.5px]"
+        >
+          <div className="mb-1.5 flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-wide text-muted">
+            <span>Send to manuscript</span>
+            {item.citekey && <span className="font-mono lowercase">{`\\cite{${item.citekey}}`}</span>}
+          </div>
+          {projects.length === 0 ? (
+            <div className="text-muted">Create a manuscript in Write first.</div>
+          ) : (
+            <div className="flex max-h-40 flex-col gap-1 overflow-y-auto">
+              {projects.map((p) => (
+                <div
+                  key={p.id}
+                  className="flex items-center gap-1 rounded-md border border-line/70 bg-panel px-2 py-1"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-medium text-ink">
+                      {p.title}
+                      {p.id === lastProjectId && (
+                        <span className="ml-1 rounded bg-accent-soft px-1 py-px text-[9.5px] text-accent">
+                          Recent
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    title="Open manuscript and insert quote at cursor"
+                    onClick={() => onSendToEditor(p)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded bg-accent-soft px-1.5 py-0.5 text-[10.5px] font-medium text-accent hover:bg-accent hover:text-white"
+                  >
+                    <PenLine size={10} /> Editor
+                  </button>
+                  <button
+                    type="button"
+                    title="Append quote to Research Hub Quick Notes"
+                    onClick={() => onAppendToNotes(p)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded border border-line bg-sunken px-1.5 py-0.5 text-[10.5px] text-ink hover:border-accent"
+                  >
+                    <FilePlus2 size={10} /> Notes
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 });

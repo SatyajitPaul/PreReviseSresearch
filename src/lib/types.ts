@@ -486,3 +486,79 @@ export interface ProjectReadiness {
   aiScore: number | null;
   checks: AutoCheck[];
 }
+
+// ---------- v0.2 Free Features: Revision Diff PDF, Submission Anonymizer, Git Remote, Offline TeX Cache ----------
+
+export interface RevisionDiffResult {
+  texPath: string;
+  pdfPath: string | null;
+  additions: number;
+  deletions: number;
+  success: boolean;
+  problems: Problem[];
+  output: string;
+  durationMs: number;
+}
+
+export interface SubmissionLeak {
+  file: string;
+  line: number;
+  kind: "author" | "affiliation" | "acknowledgment" | "email" | "url" | "path";
+  severity: "high" | "medium";
+  message: string;
+  snippet: string;
+}
+
+export interface SubmissionScanReport {
+  leaks: SubmissionLeak[];
+  aiScore: number | null;
+  aiHighSpans: number;
+  texFileCount: number;
+  hasCompiledPdf: boolean;
+}
+
+export interface SubmissionExportOptions {
+  stripComments: boolean;
+  anonymizeAuthors: boolean;
+  scrubPdfMetadata: boolean;
+  includePdf: boolean;
+}
+
+export interface SubmissionExportResult {
+  zipPath: string;
+  filesIncluded: number;
+  bytesWritten: number;
+  commentsStripped: number;
+  pdfScrubbed: boolean;
+}
+
+export interface GitRemoteStatus {
+  gitAvailable: boolean;
+  initialized: boolean;
+  remoteUrl: string | null;
+  branch: string;
+  ahead: number;
+  behind: number;
+  dirtyFiles: number;
+  lastCommit: string | null;
+}
+
+export interface GitSyncResult {
+  ok: boolean;
+  summary: string;
+  conflicts: string[];
+}
+
+export interface TexCacheStatus {
+  tectonicAvailable: boolean;
+  cacheDir: string | null;
+  cacheSizeBytes: number;
+  fileCount: number;
+}
+
+export interface TexCacheWarmResult {
+  success: boolean;
+  durationMs: number;
+  packagesWarmed: number;
+  output: string;
+}

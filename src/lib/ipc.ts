@@ -46,6 +46,15 @@ import type {
   ProjectReadiness,
   ProjectTask,
   TaskKind,
+  // v0.2 free features
+  GitRemoteStatus,
+  GitSyncResult,
+  RevisionDiffResult,
+  SubmissionExportOptions,
+  SubmissionExportResult,
+  SubmissionScanReport,
+  TexCacheStatus,
+  TexCacheWarmResult,
 } from "./types";
 
 // Typed wrappers around Tauri commands (see src-tauri/src/commands.rs).
@@ -281,6 +290,47 @@ export const api = {
 
   getProjectReadiness: (projectId: number) =>
     invoke<ProjectReadiness>("get_project_readiness", { projectId }),
+
+  // v0.2 Free features: Revision Diff PDF, Double-Blind Submission Exporter, Git Remote Sync, Offline TeX Cache
+  generateRevisionDiffPdf: (
+    projectId: number,
+    fromCommit: string,
+    toCommit?: string | null,
+  ) =>
+    invoke<RevisionDiffResult>("generate_revision_diff_pdf", {
+      projectId,
+      fromCommit,
+      toCommit: toCommit ?? null,
+    }),
+
+  scanSubmissionPackage: (projectId: number) =>
+    invoke<SubmissionScanReport>("scan_submission_package", { projectId }),
+  exportSubmissionPackage: (
+    projectId: number,
+    destZipPath: string,
+    options: SubmissionExportOptions,
+  ) =>
+    invoke<SubmissionExportResult>("export_submission_package", {
+      projectId,
+      destZipPath,
+      options,
+    }),
+
+  getGitRemoteStatus: (projectId: number) =>
+    invoke<GitRemoteStatus>("get_git_remote_status", { projectId }),
+  setGitRemote: (projectId: number, url: string, branch = "main") =>
+    invoke<GitRemoteStatus>("set_git_remote", { projectId, url, branch }),
+  gitPushRemote: (projectId: number, commitMessage: string, token?: string | null) =>
+    invoke<GitSyncResult>("git_push_remote", {
+      projectId,
+      commitMessage,
+      token: token ?? null,
+    }),
+  gitPullRemote: (projectId: number, token?: string | null) =>
+    invoke<GitSyncResult>("git_pull_remote", { projectId, token: token ?? null }),
+
+  getTexCacheStatus: () => invoke<TexCacheStatus>("get_tex_cache_status"),
+  warmOfflineTexCache: () => invoke<TexCacheWarmResult>("warm_offline_tex_cache"),
 };
 
 export function errorMessage(e: unknown): string {

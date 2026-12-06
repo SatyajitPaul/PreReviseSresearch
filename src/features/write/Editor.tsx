@@ -26,6 +26,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import type { AiFlaggedSpan, Problem } from "@/lib/types";
 import { latexCompletions, type CompletionData } from "./latex/completions";
 import { editorTheme, latexHighlighting, latexLanguage } from "./latex/language";
+import { latexMathHoverExtension } from "./latex/mathPreview";
 import type { TextMatch } from "./findReplace";
 
 export type FlashKind = "sync" | "error" | "warn";
@@ -167,6 +168,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(props, ref
       flashField,
       searchDecoField,
       aiDecoField,
+      latexMathHoverExtension(),
       autocompletion({
         override: latexCompletions({
           items: () => latest.current.completionData.items(),

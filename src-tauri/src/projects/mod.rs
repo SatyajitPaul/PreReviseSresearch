@@ -2,8 +2,10 @@ pub mod compile;
 pub mod figures;
 pub mod logparse;
 pub mod relations;
+pub mod submission;
 pub mod synctex;
 pub mod templates;
+pub mod tex_cache;
 
 use crate::db::Library;
 use crate::error::{AppError, AppResult};

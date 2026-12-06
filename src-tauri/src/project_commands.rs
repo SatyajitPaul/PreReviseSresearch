@@ -5,7 +5,11 @@ use crate::error::{AppError, AppResult};
 use crate::projects::compile::{self, CompileResult};
 use crate::projects::logparse::Problem;
 use crate::projects::relations::{ItemProjectLink, ItemUsageSummary, ProjectPapersReport};
+use crate::projects::submission::{
+    self, SubmissionExportOptions, SubmissionExportResult, SubmissionScanReport,
+};
 use crate::projects::synctex::{PdfLocation, SyncTex};
+use crate::projects::tex_cache::{self, TexCacheStatus, TexCacheWarmResult};
 use crate::projects::{rel_path, safe_join, templates, FileEntry, Project};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -305,4 +309,53 @@ pub fn unlink_project_item(
     item_id: i64,
 ) -> AppResult<()> {
     state.with_lib(|l| l.unlink_project_item(project_id, item_id))
+}
+
+// ---------- v0.2 Free features: Double-Blind Submission Exporter & Offline TeX Cache ----------
+
+#[tauri::command]
+pub async fn scan_submission_package(
+    state: State<'_, AppState>,
+    project_id: i64,
+) -> AppResult<SubmissionScanReport> {
+    let (dir, main_file) = state.with_lib(|l| {
+        let p = l.get_project(project_id)?;
+        Ok((l.project_dir(&p), p.main_file))
+    })?;
+    tauri::async_runtime::spawn_blocking(move || submission::scan_project(&dir, &main_file))
+        .await
+        .map_err(|e| AppError::msg(e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn export_submission_package(
+    state: State<'_, AppState>,
+    project_id: i64,
+    dest_zip_path: String,
+    options: SubmissionExportOptions,
+) -> AppResult<SubmissionExportResult> {
+    let (dir, main_file) = state.with_lib(|l| {
+        let p = l.get_project(project_id)?;
+        Ok((l.project_dir(&p), p.main_file))
+    })?;
+    let dest = PathBuf::from(dest_zip_path);
+    tauri::async_runtime::spawn_blocking(move || {
+        submission::export_submission_zip(&dir, &main_file, &dest, &options)
+    })
+    .await
+    .map_err(|e| AppError::msg(e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn get_tex_cache_status() -> AppResult<TexCacheStatus> {
+    tauri::async_runtime::spawn_blocking(move || Ok(tex_cache::cache_status()))
+        .await
+        .map_err(|e| AppError::msg(e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn warm_offline_tex_cache() -> AppResult<TexCacheWarmResult> {
+    tauri::async_runtime::spawn_blocking(tex_cache::warm_offline_cache)
+        .await
+        .map_err(|e| AppError::msg(e.to_string()))?
 }

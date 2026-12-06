@@ -10,12 +10,23 @@ import {
   ArrowLeft,
   ArrowRightToLine,
   BookMarked,
+  BookOpen,
   Camera,
   CheckCircle2,
+  FileSearch,
+  FileText,
+  Flame,
+  Gauge,
   ListTree,
   Loader2,
+  Maximize2,
+  Minimize2,
   Play,
   Search,
+  ShieldCheck,
+  SpellCheck,
+  Table2,
+  Target,
   X,
   FolderTree,
   KanbanSquare,
@@ -34,20 +45,43 @@ import {
   useItems,
   useProject,
   useProjectFiles,
+  useProjectPapers,
   useSettings,
   useSnapshotNow,
 } from "@/lib/queries";
 import type { AiFlaggedSpan, AiReport, Item, Problem } from "@/lib/types";
 import { CitePicker } from "./CitePicker";
+import { ClaimFinderModal } from "./ClaimFinderModal";
 import { Editor, type EditorHandle, type FlashKind } from "./Editor";
 import { FileTree } from "./FileTree";
 import { FindReplaceBar } from "./FindReplaceBar";
 import { Outline } from "./Outline";
 import { PdfPreview } from "./PdfPreview";
-import { ProblemsPanel } from "./ProblemsPanel";
+import { ProblemsPanel, type ProblemsTab } from "./ProblemsPanel";
+import { ReferencePdfPane } from "./ReferencePdfPane";
+import { SubmissionExporterModal } from "./SubmissionExporterModal";
+import { TableBuilderModal } from "./TableBuilderModal";
 import type { TextMatch } from "./findReplace";
 import { labels as findLabels, outline, wordCount } from "./latex/analysis";
+import { auditLatexStyle, type StyleIssue } from "./latex/styleAudit";
+import {
+  evaluatePageBudget,
+  loadPageBudget,
+  savePageBudget,
+  VENUE_PRESETS,
+  type PageBudgetConfig,
+  type PdfPageStats,
+} from "./pageBudget";
+import { useQuoteBridge } from "./quoteBridge";
 import { useWorkspace } from "./store";
+import {
+  computeWritingStreak,
+  loadWritingGoals,
+  recordWordCountSample,
+  saveWritingGoals,
+  todayKey,
+  type WritingGoalsState,
+} from "./writingGoals";
 
 const TEXT_EXT = /\.(tex|bib|sty|cls|bst|txt|md|csv|dat|bbx|cbx|ltx|def|cfg)$/i;
 const IMAGE_EXT = /\.(png|jpe?g|gif|svg|webp)$/i;
@@ -57,6 +91,7 @@ export function Workspace() {
   const qc = useQueryClient();
   const { data: project } = useProject(id);
   const { data: files = [] } = useProjectFiles(id);
+  const { data: projectPapersReport } = useProjectPapers(id);
   const { data: settings } = useSettings();
   const { data: items = [] } = useItems({});
   const ws = useWorkspace();
@@ -70,11 +105,35 @@ export function Workspace() {
 
   const [sidebar, setSidebar] = useState<"files" | "outline">("files");
   const [showProblems, setShowProblems] = useState(false);
+  const [requestedProblemsTab, setRequestedProblemsTab] = useState<{
+    tab: ProblemsTab;
+    nonce: number;
+  } | null>(null);
   const [citing, setCiting] = useState(false);
+  const [tableOpen, setTableOpen] = useState(false);
+  const [submitOpen, setSubmitOpen] = useState(false);
+  const [claimFinderOpen, setClaimFinderOpen] = useState(false);
+  const [claimSeed, setClaimSeed] = useState("");
+  const [rightPaneMode, setRightPaneMode] = useState<"compiled" | "reference">("compiled");
+  const [refPdfItemId, setRefPdfItemId] = useState<number | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [activeText, setActiveText] = useState("");
   const [cursorLine, setCursorLine] = useState(1);
   const [pdfWidth, setPdfWidth] = useState(() => Number(localStorage.getItem("prr.pdfWidth")) || 46);
+  const [zenShowPdf, setZenShowPdf] = useState(false);
+
+  // Venue Page-Limit & Budget Meter state.
+  const [pageBudget, setPageBudget] = useState<PageBudgetConfig>(() => loadPageBudget(id));
+  const [pdfStats, setPdfStats] = useState<PdfPageStats | null>(null);
+  const [budgetOpen, setBudgetOpen] = useState(false);
+  const [customLimitDraft, setCustomLimitDraft] = useState("");
+
+  // Daily Word Goal & Writing Streak state.
+  const [writingGoals, setWritingGoals] = useState<WritingGoalsState>(() => loadWritingGoals());
+  const [goalOpen, setGoalOpen] = useState(false);
+  const [goalDraft, setGoalDraft] = useState(() => String(loadWritingGoals().dailyTarget));
+
+  const pendingQuote = useQuoteBridge((s) => s.pending);
 
   // M9: Snapshot popover, Smart Find & Replace, and Offline AI Detector state.
   const [snapOpen, setSnapOpen] = useState(false);
@@ -135,6 +194,9 @@ export function Workspace() {
   useEffect(() => {
     if (!project || loadedFor.current === project.id) return;
     loadedFor.current = project.id;
+    useQuoteBridge.getState().setLastProjectId(project.id);
+    setPageBudget(loadPageBudget(project.id));
+    setPdfStats(null);
     useWorkspace.getState().reset(project.id, project.mainFile);
     labelsByFile.current.clear();
     // Open the main file first (so it has a tab), then any deep-linked file on top.
@@ -144,6 +206,34 @@ export function Workspace() {
     openFile(project.mainFile).then(() => (file ? openFile(file, line) : undefined));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project, openFile]);
+
+  // Consume any queued quote insertion sent from the PDF Reader.
+  useEffect(() => {
+    if (!project || !pendingQuote || pendingQuote.projectId !== project.id) return;
+    if (!ws.active || !editor.current?.has(ws.active)) return;
+    const consumed = useQuoteBridge.getState().consumePending(project.id);
+    if (!consumed) return;
+    editor.current.insert(consumed.snippet);
+    editor.current.focus();
+    toast.success(`Inserted quote from ${consumed.label}`);
+  }, [project, pendingQuote, ws.active]);
+
+  // Zen Writing Mode keyboard shortcut: ⌘⇧Z / Ctrl+Shift+Z (and Escape to exit).
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        const st = useWorkspace.getState();
+        st.setZenMode(!st.zenMode);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      // Always restore normal layout when leaving the workspace.
+      useWorkspace.getState().setZenMode(false);
+    };
+  }, []);
 
   // Later changes of `?file=&line=` while the workspace stays mounted.
   useEffect(() => {
@@ -361,6 +451,64 @@ export function Workspace() {
     [activeText, ws.active],
   );
   const words = useMemo(() => (ws.active?.endsWith(".tex") ? wordCount(activeText) : 0), [activeText, ws.active]);
+  const styleIssues = useMemo(
+    () => (ws.active?.endsWith(".tex") ? auditLatexStyle(activeText) : []),
+    [activeText, ws.active],
+  );
+  const pageEval = useMemo(
+    () => evaluatePageBudget(pdfStats, pageBudget),
+    [pdfStats, pageBudget],
+  );
+  const todayWords = writingGoals.history[todayKey()] ?? 0;
+  const writingStreak = useMemo(() => computeWritingStreak(writingGoals), [writingGoals]);
+  const linkedPapers = useMemo(
+    () => projectPapersReport?.papers ?? [],
+    [projectPapersReport],
+  );
+  const citedItemIds = useMemo(
+    () => new Set(linkedPapers.filter((p) => p.citedCount > 0).map((p) => p.item.id)),
+    [linkedPapers],
+  );
+
+  // Update daily word goal progress whenever word count changes for the active .tex file.
+  useEffect(() => {
+    if (!project || !ws.active?.endsWith(".tex")) return;
+    const sampleKey = `${project.id}:${ws.active}`;
+    setWritingGoals((prev) => {
+      const next = recordWordCountSample(prev, sampleKey, words);
+      if (next !== prev) saveWritingGoals(next);
+      return next;
+    });
+  }, [project, ws.active, words]);
+
+  const updatePageBudget = useCallback(
+    (next: PageBudgetConfig) => {
+      setPageBudget(next);
+      savePageBudget(id, next);
+    },
+    [id],
+  );
+
+  const updateDailyTarget = useCallback((target: number) => {
+    const clean = Math.max(50, Math.min(50000, Math.floor(target)));
+    setWritingGoals((prev) => {
+      const next = { ...prev, dailyTarget: clean };
+      saveWritingGoals(next);
+      return next;
+    });
+    setGoalDraft(String(clean));
+  }, []);
+
+  const openPanelTab = useCallback((tab: ProblemsTab) => {
+    setShowProblems(true);
+    setRequestedProblemsTab({ tab, nonce: Date.now() });
+  }, []);
+
+  const handleFixStyleIssue = useCallback((issue: StyleIssue) => {
+    if (!issue.fix || !editor.current) return;
+    editor.current.replaceRange(issue.fix.from, issue.fix.to, issue.fix.replacement);
+    toast.success(`Applied fix: ${issue.fix.label}`);
+  }, []);
 
   const completionData = useMemo(
     () => ({
@@ -543,11 +691,33 @@ export function Workspace() {
         <Button size="sm" variant="ghost" onClick={() => openFindBar(false)} title="Smart Find & Replace (⌘F / ⌘H)">
           <Search size={13} /> Find
         </Button>
+        <Button size="sm" variant="ghost" onClick={() => setTableOpen(true)} title="Visual Table Builder (CSV / Excel → LaTeX)">
+          <Table2 size={13} /> Table
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            setClaimSeed(editor.current?.selectedText() ?? "");
+            setClaimFinderOpen(true);
+          }}
+          title="Find supporting papers in Library for a highlighted claim"
+        >
+          <FileSearch size={13} /> Claim
+        </Button>
         <Button size="sm" variant="ghost" onClick={() => setCiting(true)} title="Insert citation (⌘⇧C)">
           <BookMarked size={13} /> Cite
         </Button>
         <Button size="sm" variant="ghost" onClick={syncToPdf} title="Show this line in the PDF (⌘J)">
           <ArrowRightToLine size={13} /> PDF
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => setSubmitOpen(true)}
+          title="Double-Blind Anonymizer, AI Pre-Check & Submission ZIP Exporter"
+        >
+          <ShieldCheck size={13} /> Submit
         </Button>
         <AiScoreBadge
           score={aiReport?.overallScore ?? project.aiScore}
@@ -563,6 +733,17 @@ export function Workspace() {
             }
           }}
         />
+        <button
+          onClick={() => openPanelTab("style")}
+          className={clsx(
+            "flex h-7 items-center gap-1 rounded-md px-2 text-[12px] hover:bg-sunken",
+            styleIssues.length > 0 ? "text-warn" : "text-muted hover:text-ink",
+          )}
+          title="Academic Style Auditor (acronyms, US/UK spelling, Fig./Figure, duplicates, hyphenation)"
+        >
+          <SpellCheck size={13} />
+          {styleIssues.length > 0 && <span className="tabular-nums">{styleIssues.length}</span>}
+        </button>
         <button
           onClick={() => setShowProblems((s) => !s)}
           className="flex h-7 items-center gap-2 rounded-md px-2 text-[12px] hover:bg-sunken"
@@ -584,6 +765,25 @@ export function Workspace() {
           )}
           <PanelBottom size={13} className="text-muted" />
         </button>
+        <Button
+          size="sm"
+          variant={ws.zenMode ? "primary" : "ghost"}
+          onClick={() => ws.setZenMode(!ws.zenMode)}
+          title={ws.zenMode ? "Exit Zen Mode (⌘⇧Z)" : "Zen Writing Mode (⌘⇧Z)"}
+        >
+          {ws.zenMode ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+          {ws.zenMode ? "Exit Zen" : "Zen"}
+        </Button>
+        {ws.zenMode && (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => setZenShowPdf((v) => !v)}
+            title="Toggle PDF preview in Zen Mode"
+          >
+            {zenShowPdf ? "Hide PDF" : "Show PDF"}
+          </Button>
+        )}
         <Button size="sm" variant="primary" onClick={() => compile()} title="Full compile (⌘↵)">
           {ws.compileStatus === "running" ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />}
           Compile
@@ -592,7 +792,8 @@ export function Workspace() {
 
       <div className="flex min-h-0 flex-1">
         {/* Sidebar */}
-        <aside className="flex w-56 shrink-0 flex-col border-r border-line bg-sunken/60">
+        {!ws.zenMode && (
+          <aside className="flex w-56 shrink-0 flex-col border-r border-line bg-sunken/60">
           <div className="flex shrink-0 gap-1 p-1.5">
             {(
               [
@@ -681,10 +882,21 @@ export function Workspace() {
             )}
           </div>
         </aside>
+        )}
 
         {/* Editor + PDF */}
         <div className="flex min-w-0 flex-1">
-          <div className="flex min-w-0 flex-col" style={{ width: `${100 - pdfWidth}%` }}>
+          <div
+            className={clsx(
+              "flex min-w-0 flex-col",
+              ws.zenMode && !zenShowPdf ? "mx-auto w-full max-w-4xl border-x border-line/50" : "",
+            )}
+            style={
+              ws.zenMode && !zenShowPdf
+                ? undefined
+                : { width: `${100 - pdfWidth}%` }
+            }
+          >
             <div className="flex h-9 shrink-0 items-end gap-px overflow-x-auto border-b border-line bg-sunken/60 px-1">
               {ws.tabs.map((t) => (
                 <div
@@ -769,26 +981,267 @@ export function Workspace() {
                   liveLog={ws.liveLog}
                   error={ws.compileError}
                   mainFile={project.mainFile}
+                  activeFile={ws.active}
+                  styleIssues={styleIssues}
+                  requestedTab={requestedProblemsTab}
                   onJump={(p: Problem) => {
                     const target = p.file ?? project.mainFile;
                     const kind: FlashKind = p.severity === "error" ? "error" : "warn";
                     void openFile(target, p.line ?? 1, kind);
                   }}
+                  onJumpStyle={(issue: StyleIssue) => {
+                    if (!ws.active) return;
+                    const kind: FlashKind = issue.severity === "warning" ? "warn" : "sync";
+                    void openFile(ws.active, issue.line, kind);
+                  }}
+                  onFixStyle={handleFixStyleIssue}
                   onOpenCite={() => setCiting(true)}
                   onClose={() => setShowProblems(false)}
                 />
               </div>
             )}
-            <div className="flex h-6 shrink-0 items-center gap-3 border-t border-line bg-sunken/60 px-3 text-[11px] text-muted">
-              <span>{ws.active}</span>
-              <span>Ln {cursorLine}</span>
+            <div className="relative flex h-7 shrink-0 items-center gap-3 border-t border-line bg-sunken/60 px-3 text-[11px] text-muted">
+              <span className="truncate">{ws.active}</span>
+              <span className="shrink-0 tabular-nums">Ln {cursorLine}</span>
+
+              {/* Daily Word Goal & Streak */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGoalOpen((v) => !v);
+                    setBudgetOpen(false);
+                  }}
+                  title="Daily writing goal & streak"
+                  className={clsx(
+                    "inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 transition hover:bg-panel hover:text-ink",
+                    todayWords >= writingGoals.dailyTarget && "text-ok",
+                  )}
+                >
+                  <Target size={11} />
+                  <span className="tabular-nums">
+                    {todayWords.toLocaleString()} / {writingGoals.dailyTarget.toLocaleString()} today
+                  </span>
+                  <span className="inline-block h-1.5 w-10 overflow-hidden rounded-full bg-line">
+                    <span
+                      className={clsx(
+                        "block h-full rounded-full transition-all",
+                        todayWords >= writingGoals.dailyTarget ? "bg-ok" : "bg-accent",
+                      )}
+                      style={{
+                        width: `${Math.min(100, Math.round((todayWords / Math.max(1, writingGoals.dailyTarget)) * 100))}%`,
+                      }}
+                    />
+                  </span>
+                  {writingStreak > 0 && (
+                    <span className="inline-flex items-center gap-0.5 text-warn" title={`${writingStreak}-day streak`}>
+                      <Flame size={11} />
+                      {writingStreak}d
+                    </span>
+                  )}
+                </button>
+                {goalOpen && (
+                  <div className="absolute bottom-8 left-0 z-40 w-64 rounded-xl border border-line bg-panel p-3 text-[12px] text-ink shadow-lg">
+                    <div className="mb-1.5 flex items-center justify-between font-semibold">
+                      <span>Daily word goal</span>
+                      <button
+                        type="button"
+                        onClick={() => setGoalOpen(false)}
+                        className="text-muted hover:text-ink"
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+                    <div className="mb-2 flex flex-wrap gap-1">
+                      {[250, 500, 1000, 1500].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => updateDailyTarget(preset)}
+                          className={clsx(
+                            "rounded border px-2 py-0.5 text-[11px]",
+                            writingGoals.dailyTarget === preset
+                              ? "border-accent bg-accent-soft text-accent"
+                              : "border-line hover:border-accent/50",
+                          )}
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <Input
+                        type="number"
+                        min={50}
+                        max={50000}
+                        value={goalDraft}
+                        onChange={(e) => setGoalDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            const n = Number(goalDraft);
+                            if (Number.isFinite(n) && n >= 50) updateDailyTarget(n);
+                            setGoalOpen(false);
+                          }
+                        }}
+                      />
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={() => {
+                          const n = Number(goalDraft);
+                          if (Number.isFinite(n) && n >= 50) updateDailyTarget(n);
+                          setGoalOpen(false);
+                        }}
+                      >
+                        Set
+                      </Button>
+                    </div>
+                    <div className="mt-2 text-[11px] text-muted">
+                      Today: <b>{todayWords.toLocaleString()}</b> words added · Streak:{" "}
+                      <b>{writingStreak} day{writingStreak === 1 ? "" : "s"}</b>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Venue Page-Limit & Budget Meter */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCustomLimitDraft(pageBudget.limit > 0 ? String(pageBudget.limit) : "");
+                    setBudgetOpen((v) => !v);
+                    setGoalOpen(false);
+                  }}
+                  title="Venue page limit & budget meter"
+                  className={clsx(
+                    "inline-flex items-center gap-1 rounded px-1.5 py-0.5 tabular-nums transition hover:bg-panel hover:text-ink",
+                    pageEval.status === "over" && "bg-danger/10 font-semibold text-danger",
+                    pageEval.status === "tight" && "text-warn",
+                    pageEval.status === "ok" && "text-ok",
+                  )}
+                >
+                  <Gauge size={11} />
+                  {pdfStats ? (
+                    pageBudget.limit > 0 ? (
+                      <span>
+                        {pageEval.counted} / {pageBudget.limit}p
+                        {pageBudget.bodyOnly && pdfStats.referencesStartPage != null
+                          ? ` body (+${pageEval.refPages} ref)`
+                          : ""}
+                      </span>
+                    ) : (
+                      <span>
+                        {pdfStats.totalPages}p
+                        {pdfStats.referencesStartPage != null
+                          ? ` (${pdfStats.bodyPages} body)`
+                          : ""}{" "}
+                        · Set limit
+                      </span>
+                    )
+                  ) : pageBudget.limit > 0 ? (
+                    <span>Limit: {pageBudget.limit}p</span>
+                  ) : (
+                    <span>Page limit</span>
+                  )}
+                </button>
+                {budgetOpen && (
+                  <div className="absolute bottom-8 left-0 z-40 w-72 rounded-xl border border-line bg-panel p-3 text-[12px] text-ink shadow-lg">
+                    <div className="mb-1.5 flex items-center justify-between font-semibold">
+                      <span>Venue page limit</span>
+                      <button
+                        type="button"
+                        onClick={() => setBudgetOpen(false)}
+                        className="text-muted hover:text-ink"
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+                    <div className="mb-2 flex flex-col gap-1">
+                      {VENUE_PRESETS.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            updatePageBudget({ limit: p.pages, bodyOnly: p.bodyOnly });
+                            setBudgetOpen(false);
+                          }}
+                          className={clsx(
+                            "flex items-center justify-between rounded-md border px-2 py-1 text-left text-[11.5px]",
+                            pageBudget.limit === p.pages && pageBudget.bodyOnly === p.bodyOnly
+                              ? "border-accent bg-accent-soft text-accent"
+                              : "border-line hover:border-accent/50",
+                          )}
+                        >
+                          <span>{p.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                    <label className="mb-2 flex items-center gap-1.5 text-[11px] text-muted">
+                      <input
+                        type="checkbox"
+                        checked={pageBudget.bodyOnly}
+                        onChange={(e) =>
+                          updatePageBudget({ ...pageBudget, bodyOnly: e.target.checked })
+                        }
+                      />
+                      Count body pages only (exclude References)
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <Input
+                        type="number"
+                        min={1}
+                        max={500}
+                        placeholder="Custom pages"
+                        value={customLimitDraft}
+                        onChange={(e) => setCustomLimitDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            const n = Number(customLimitDraft);
+                            if (Number.isFinite(n) && n > 0) {
+                              updatePageBudget({ ...pageBudget, limit: n });
+                            }
+                            setBudgetOpen(false);
+                          }
+                        }}
+                      />
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={() => {
+                          const n = Number(customLimitDraft);
+                          if (Number.isFinite(n) && n > 0) {
+                            updatePageBudget({ ...pageBudget, limit: n });
+                          }
+                          setBudgetOpen(false);
+                        }}
+                      >
+                        Set
+                      </Button>
+                      {pageBudget.limit > 0 && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => {
+                            updatePageBudget({ limit: 0, bodyOnly: pageBudget.bodyOnly });
+                            setBudgetOpen(false);
+                          }}
+                        >
+                          Off
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
               <div className="flex-1" />
-              <span>
-                <Kbd>⌘S</Kbd> save & compile · <Kbd>⌘F</Kbd> find · <Kbd>⌘⇧S</Kbd> snapshot · <Kbd>⌘J</Kbd> PDF
+              <span className="hidden xl:inline">
+                <Kbd>⌘S</Kbd> save & compile · <Kbd>⌘P</Kbd> palette · <Kbd>⌘⇧Z</Kbd> zen · <Kbd>⌘J</Kbd> PDF
               </span>
             </div>
           </div>
-          {showAiPanel && (
+          {showAiPanel && !ws.zenMode && (
             <div className="w-80 shrink-0 border-l border-line">
               <AiDetectorPanel
                 report={aiReport}
@@ -809,21 +1262,68 @@ export function Workspace() {
               />
             </div>
           )}
-          <div
-            onMouseDown={dragSplit}
-            className="w-1 shrink-0 cursor-col-resize bg-line/60 hover:bg-accent"
-            role="separator"
-            aria-orientation="vertical"
-          />
-          <div className="min-w-0" style={{ width: `${pdfWidth}%` }}>
-            <PdfPreview
-              pdfPath={ws.result?.pdfPath ?? null}
-              version={ws.pdfVersion}
-              syncTarget={ws.syncTarget}
-              onInverse={onInverse}
-              compiling={ws.compileStatus === "running"}
-            />
-          </div>
+          {(!ws.zenMode || zenShowPdf) && (
+            <>
+              <div
+                onMouseDown={dragSplit}
+                className="w-1 shrink-0 cursor-col-resize bg-line/60 hover:bg-accent"
+                role="separator"
+                aria-orientation="vertical"
+              />
+              <div className="flex min-w-0 flex-col" style={{ width: `${pdfWidth}%` }}>
+                <div className="flex h-8 shrink-0 items-center gap-1 border-b border-line bg-sunken/70 px-2 text-[11.5px]">
+                  <button
+                    type="button"
+                    onClick={() => setRightPaneMode("compiled")}
+                    className={clsx(
+                      "inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition",
+                      rightPaneMode === "compiled"
+                        ? "bg-panel text-ink shadow-sm"
+                        : "text-muted hover:text-ink",
+                    )}
+                  >
+                    <FileText size={11} /> Compiled PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRightPaneMode("reference")}
+                    className={clsx(
+                      "inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition",
+                      rightPaneMode === "reference"
+                        ? "bg-panel text-ink shadow-sm"
+                        : "text-muted hover:text-ink",
+                    )}
+                    title="Read any Library PDF side-by-side with your LaTeX source"
+                  >
+                    <BookOpen size={11} /> Reference PDF
+                  </button>
+                </div>
+                <div className="min-h-0 flex-1">
+                  {rightPaneMode === "compiled" ? (
+                    <PdfPreview
+                      pdfPath={ws.result?.pdfPath ?? null}
+                      version={ws.pdfVersion}
+                      syncTarget={ws.syncTarget}
+                      onInverse={onInverse}
+                      compiling={ws.compileStatus === "running"}
+                      onPageStats={setPdfStats}
+                    />
+                  ) : (
+                    <ReferencePdfPane
+                      items={items}
+                      linkedPapers={linkedPapers}
+                      selectedItemId={refPdfItemId}
+                      onSelectItemId={setRefPdfItemId}
+                      onInsertCite={(key) => {
+                        editor.current?.insert(`\\cite{${key}}`);
+                        editor.current?.focus();
+                      }}
+                    />
+                  )}
+                </div>
+              </div>
+            </>
+          )}
         </div>
       </div>
 
@@ -834,6 +1334,49 @@ export function Workspace() {
           setTimeout(() => editor.current?.focus(), 0);
         }}
         onInsert={(keysPicked) => editor.current?.insert(`\\cite{${keysPicked.join(",")}}`)}
+      />
+
+      <TableBuilderModal
+        open={tableOpen}
+        onClose={() => {
+          setTableOpen(false);
+          setTimeout(() => editor.current?.focus(), 0);
+        }}
+        onInsert={(latex) => {
+          editor.current?.insert(latex);
+          toast.success("Inserted LaTeX table");
+        }}
+      />
+
+      <ClaimFinderModal
+        open={claimFinderOpen}
+        initialClaim={claimSeed}
+        allItems={items}
+        citedItemIds={citedItemIds}
+        onClose={() => {
+          setClaimFinderOpen(false);
+          setTimeout(() => editor.current?.focus(), 0);
+        }}
+        onInsertCite={(key) => {
+          editor.current?.insert(`\\cite{${key}}`);
+          toast.success(`Inserted \\cite{${key}}`);
+        }}
+        onOpenReferencePdf={(itemId) => {
+          setRefPdfItemId(itemId);
+          setRightPaneMode("reference");
+          if (ws.zenMode) setZenShowPdf(true);
+        }}
+      />
+      <SubmissionExporterModal
+        open={submitOpen}
+        projectId={id}
+        projectSlug={project.slug}
+        projectTitle={project.title}
+        onClose={() => setSubmitOpen(false)}
+        onJumpToFile={(file, line) => {
+          setSubmitOpen(false);
+          void openFile(file, line, "warn");
+        }}
       />
     </div>
   );

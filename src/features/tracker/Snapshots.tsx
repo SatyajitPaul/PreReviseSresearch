@@ -1,5 +1,5 @@
 import clsx from "clsx";
-import { Camera, GitCompare, Loader2, RotateCcw } from "lucide-react";
+import { Camera, FileDiff, GitCompare, Loader2, RotateCcw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Button, Dialog, EmptyState, Input, Select } from "@/components/ui";
 import { toast } from "@/components/toast";
@@ -8,6 +8,8 @@ import { useRestoreSnapshot, useSnapshotDiff, useSnapshotNow, useSnapshots } fro
 import type { Project, Snapshot } from "@/lib/types";
 import { formatTimestamp } from "./dates";
 import { DiffViewer } from "./DiffViewer";
+import { GitRemotePanel } from "./GitRemotePanel";
+import { RevisionDiffDialog } from "./RevisionDiffDialog";
 
 const CURRENT = "__current__";
 
@@ -19,6 +21,7 @@ export function Snapshots({ project }: { project: Project }) {
   const [from, setFrom] = useState<string | null>(null);
   const [to, setTo] = useState<string>(CURRENT);
   const [confirming, setConfirming] = useState<Snapshot | null>(null);
+  const [diffPdfOpen, setDiffPdfOpen] = useState(false);
 
   // Default selection: compare the newest snapshot with the current files.
   useEffect(() => {
@@ -140,6 +143,12 @@ export function Snapshots({ project }: { project: Project }) {
             );
           })}
         </div>
+        <div className="shrink-0 border-t border-line p-2.5">
+          <GitRemotePanel
+            projectId={project.id}
+            projectTitle={project.title}
+          />
+        </div>
       </aside>
 
       <section className="flex min-w-0 flex-1 flex-col">
@@ -162,6 +171,14 @@ export function Snapshots({ project }: { project: Project }) {
                 ))}
               </Select>
               <div className="flex-1" />
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => setDiffPdfOpen(true)}
+                title="Generate a red/blue marked-up revision PDF (latexdiff) between these two versions"
+              >
+                <FileDiff size={13} /> Marked-Up PDF
+              </Button>
               <Button size="sm" onClick={() => setConfirming(fromSnap)}>
                 <RotateCcw size={13} /> Restore {fromSnap.shortId}
               </Button>
@@ -224,6 +241,26 @@ export function Snapshots({ project }: { project: Project }) {
           </div>
         )}
       </Dialog>
+      <RevisionDiffDialog
+        open={diffPdfOpen}
+        projectId={project.id}
+        fromCommit={from}
+        fromLabel={
+          fromSnap
+            ? `${fromSnap.shortId} (${fromSnap.message.split("\n")[0]})`
+            : "Snapshot"
+        }
+        toCommit={to === CURRENT ? null : to}
+        toLabel={
+          to === CURRENT
+            ? "Current files"
+            : (() => {
+                const s = snapshots.find((x) => x.id === to);
+                return s ? `${s.shortId} (${s.message.split("\n")[0]})` : to;
+              })()
+        }
+        onClose={() => setDiffPdfOpen(false)}
+      />
     </div>
   );
 }

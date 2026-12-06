@@ -10,11 +10,13 @@ import {
   MessageCircle,
   MessagesSquare,
   PenLine,
+  ShieldCheck,
   StickyNote,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "@/components/toast";
+import { SubmissionExporterModal } from "@/features/write/SubmissionExporterModal";
 import { errorMessage } from "@/lib/ipc";
 import { useProject, useSetProjectStage, useUpdateProject } from "@/lib/queries";
 import type { Project, Stage } from "@/lib/types";
@@ -114,10 +116,12 @@ export default function ProjectTracker() {
 }
 
 function Header({ project }: { project: Project }) {
+  const navigate = useNavigate();
   const update = useUpdateProject();
   const setStage = useSetProjectStage();
   const [title, setTitle] = useState(project.title);
   const [venue, setVenue] = useState(project.venue);
+  const [submitOpen, setSubmitOpen] = useState(false);
   const [stageMenu, setStageMenu] = useState<{ x: number; y: number } | null>(null);
   const [pendingStage, setPendingStage] = useState<{ stage: Stage; at: { x: number; y: number } } | null>(null);
   const stageBtn = useRef<HTMLButtonElement>(null);
@@ -193,13 +197,35 @@ function Header({ project }: { project: Project }) {
             <DeadlineBadge due={project.deadline} />
           </div>
         </div>
-        <Link
-          to={`/write/${project.id}`}
-          className="mt-1 inline-flex h-8 items-center gap-1.5 rounded-md border border-line bg-panel px-3 text-[13px] font-medium hover:bg-sunken"
-        >
-          <PenLine size={13} /> Open in editor
-        </Link>
+        <div className="mt-1 flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setSubmitOpen(true)}
+            title="Double-Blind Anonymizer, AI Pre-Check & Submission ZIP Exporter"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-line bg-panel px-3 text-[13px] font-medium hover:bg-sunken"
+          >
+            <ShieldCheck size={13} className="text-accent" /> Submit ZIP
+          </button>
+          <Link
+            to={`/write/${project.id}`}
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-line bg-panel px-3 text-[13px] font-medium hover:bg-sunken"
+          >
+            <PenLine size={13} /> Open in editor
+          </Link>
+        </div>
       </div>
+
+      <SubmissionExporterModal
+        open={submitOpen}
+        projectId={project.id}
+        projectSlug={project.slug}
+        projectTitle={project.title}
+        onClose={() => setSubmitOpen(false)}
+        onJumpToFile={(file, line) => {
+          setSubmitOpen(false);
+          navigate(`/write/${project.id}?file=${encodeURIComponent(file)}&line=${line}`);
+        }}
+      />
 
       {stageMenu && (
         <PopoverMenu

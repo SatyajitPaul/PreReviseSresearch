@@ -155,6 +155,16 @@ pub fn run() {
             tracker_commands::update_project_task,
             tracker_commands::delete_project_task,
             tracker_commands::get_project_readiness,
+            // v0.2 free features
+            tracker_commands::generate_revision_diff_pdf,
+            tracker_commands::get_git_remote_status,
+            tracker_commands::set_git_remote,
+            tracker_commands::git_push_remote,
+            tracker_commands::git_pull_remote,
+            project_commands::scan_submission_package,
+            project_commands::export_submission_package,
+            project_commands::get_tex_cache_status,
+            project_commands::warm_offline_tex_cache,
         ])
         .build(tauri::generate_context!())
         .expect("error while building PreReviseResearch");

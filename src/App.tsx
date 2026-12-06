@@ -21,6 +21,7 @@ const TrackerBoard = lazy(() => import("@/features/tracker/tracker").then((m) =>
 const ProjectTracker = lazy(() =>
   import("@/features/tracker/tracker").then((m) => ({ default: m.ProjectTracker })),
 );
+const KnowledgeGraphPage = lazy(() => import("@/features/graph/KnowledgeGraphPage"));
 
 function Lazy({ children }: { children: React.ReactNode }) {
   return (
@@ -99,6 +100,14 @@ export default function App() {
                 element={
                   <Lazy>
                     <ProjectTracker />
+                  </Lazy>
+                }
+              />
+              <Route
+                path="/graph"
+                element={
+                  <Lazy>
+                    <KnowledgeGraphPage />
                   </Lazy>
                 }
               />

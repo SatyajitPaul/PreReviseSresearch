@@ -2,22 +2,37 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { ExternalLink, FileText, Minus, Plus, ScanLine } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
+import { TextLayer, type PDFDocumentProxy, type RenderTask } from "pdfjs-dist";
 import { pdfjs } from "@/lib/pdf";
 import { EmptyState } from "@/components/ui";
 import type { PdfLocation } from "@/lib/types";
+import {
+  buildPdfPageStats,
+  detectReferencesStartPage,
+  type PdfPageStats,
+} from "./pageBudget";
 
 interface Props {
   pdfPath: string | null;
   version: number;
-  syncTarget: (PdfLocation & { nonce: number }) | null;
-  onInverse: (page: number, x: number, y: number) => void;
-  compiling: boolean;
+  syncTarget?: (PdfLocation & { nonce: number }) | null;
+  onInverse?: (page: number, x: number, y: number) => void;
+  compiling?: boolean;
+  onPageStats?: (stats: PdfPageStats) => void;
+  emptyTitle?: string;
 }
 
 type Zoom = "fit" | number;
 
-export function PdfPreview({ pdfPath, version, syncTarget, onInverse, compiling }: Props) {
+export function PdfPreview({
+  pdfPath,
+  version,
+  syncTarget = null,
+  onInverse,
+  compiling = false,
+  onPageStats,
+  emptyTitle,
+}: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
   const [sizes, setSizes] = useState<{ w: number; h: number }[]>([]);
@@ -52,20 +67,49 @@ export function PdfPreview({ pdfPath, version, syncTarget, onInverse, compiling 
     task.promise
       .then(async (d) => {
         const s: { w: number; h: number }[] = [];
+        const pageTexts: string[] = [];
+        const scanLimit = Math.min(d.numPages, 60);
         for (let i = 1; i <= d.numPages; i++) {
-          const vp = (await d.getPage(i)).getViewport({ scale: 1 });
+          const page = await d.getPage(i);
+          const vp = page.getViewport({ scale: 1 });
           s.push({ w: vp.width, h: vp.height });
+          if (onPageStats && i <= scanLimit) {
+            try {
+              const tc = await page.getTextContent();
+              const lines: string[] = [];
+              let cur = "";
+              for (const item of tc.items) {
+                if ("str" in item) {
+                  cur += item.str;
+                  if ("hasEOL" in item && item.hasEOL) {
+                    lines.push(cur);
+                    cur = "";
+                  } else {
+                    cur += " ";
+                  }
+                }
+              }
+              if (cur.trim()) lines.push(cur);
+              pageTexts.push(lines.join("\n"));
+            } catch {
+              pageTexts.push("");
+            }
+          }
         }
         if (cancelled) return d.destroy();
         setDoc(d); // the previous document is destroyed by the effect below
         setSizes(s);
         setError(null);
+        if (onPageStats) {
+          const refStart = detectReferencesStartPage(pageTexts);
+          onPageStats(buildPdfPageStats(d.numPages, refStart));
+        }
       })
       .catch((e) => !cancelled && setError(String(e?.message ?? e)));
     return () => {
       cancelled = true;
     };
-  }, [pdfPath, version]);
+  }, [pdfPath, version, onPageStats]);
 
   useEffect(
     () => () => {
@@ -159,9 +203,14 @@ export function PdfPreview({ pdfPath, version, syncTarget, onInverse, compiling 
               {error}
             </EmptyState>
           ) : (
-            <EmptyState icon={<FileText size={28} />} title={compiling ? "Compiling…" : "No PDF yet"}>
+            <EmptyState
+              icon={<FileText size={28} />}
+              title={compiling ? "Compiling…" : (emptyTitle ?? "No PDF yet")}
+            >
               {compiling ? (
                 "The first compile downloads the LaTeX packages it needs, which can take a minute."
+              ) : emptyTitle ? (
+                "Choose a linked or library paper above to view its PDF beside your manuscript."
               ) : (
                 <>
                   Press <b>⌘/Ctrl + Enter</b> or <b>Compile</b> to build your paper.
@@ -179,7 +228,9 @@ export function PdfPreview({ pdfPath, version, syncTarget, onInverse, compiling 
                 width={s.w * scale}
                 height={s.h * scale}
                 scale={scale}
-                onDoubleClick={(x, y) => onInverse(i + 1, x / scale, y / scale)}
+                onDoubleClick={
+                  onInverse ? (x, y) => onInverse(i + 1, x / scale, y / scale) : undefined
+                }
                 flash={flash && flash.page === i + 1 ? flash : null}
               />
             ))}
@@ -216,11 +267,12 @@ const PdfPage = memo(function PdfPage({
   width: number;
   height: number;
   scale: number;
-  onDoubleClick: (x: number, y: number) => void;
+  onDoubleClick?: (x: number, y: number) => void;
   flash: (PdfLocation & { nonce: number }) | null;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
+  const textLayerRef = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
@@ -233,8 +285,13 @@ const PdfPage = memo(function PdfPage({
   }, []);
 
   useEffect(() => {
-    if (!visible) return;
+    const host = textLayerRef.current;
+    if (!visible) {
+      host?.replaceChildren();
+      return;
+    }
     let task: RenderTask | null = null;
+    let tl: TextLayer | null = null;
     let cancelled = false;
     doc.getPage(pageNumber).then((page) => {
       if (cancelled || !canvas.current) return;
@@ -254,10 +311,29 @@ const PdfPage = memo(function PdfPage({
           c.getContext("2d")!.drawImage(off, 0, 0);
         })
         .catch(() => {});
+
+      // Render selectable text layer aligned with CSS viewport.
+      if (host) {
+        host.replaceChildren();
+        const cssVp = page.getViewport({ scale });
+        page
+          .getTextContent()
+          .then((textContentSource) => {
+            if (cancelled || !textLayerRef.current) return;
+            tl = new TextLayer({
+              textContentSource,
+              container: textLayerRef.current,
+              viewport: cssVp,
+            });
+            tl.render().catch(() => {});
+          })
+          .catch(() => {});
+      }
     });
     return () => {
       cancelled = true;
       task?.cancel();
+      tl?.cancel();
     };
   }, [doc, pageNumber, scale, visible]);
 
@@ -266,14 +342,19 @@ const PdfPage = memo(function PdfPage({
       ref={box}
       data-page={pageNumber}
       className="relative shrink-0 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.12),0_4px_16px_rgba(0,0,0,0.06)]"
-      style={{ width, height }}
-      onDoubleClick={(e) => {
-        const r = e.currentTarget.getBoundingClientRect();
-        onDoubleClick(e.clientX - r.left, e.clientY - r.top);
-      }}
-      title="Double-click to jump to the source"
+      style={{ width, height, ["--scale-factor" as string]: scale }}
+      onDoubleClick={
+        onDoubleClick
+          ? (e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              onDoubleClick(e.clientX - r.left, e.clientY - r.top);
+            }
+          : undefined
+      }
+      title={onDoubleClick ? "Select text or double-click to jump to source" : undefined}
     >
       <canvas ref={canvas} style={{ width, height }} className="block" />
+      <div ref={textLayerRef} className="textLayer" />
       {flash && (
         <div
           key={flash.nonce}

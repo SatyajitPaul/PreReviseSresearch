@@ -5,9 +5,11 @@ use crate::ai_detector::{self, AiReport};
 use crate::commands::AppState;
 use crate::error::{AppError, AppResult};
 use crate::projects::Project;
+use crate::tracker::git_remote::{self, GitRemoteStatus, GitSyncResult};
 use crate::tracker::hub::{
     self, BrainstormItem, DiscussionEntry, ProjectNote, ProjectReadiness, ProjectTask,
 };
+use crate::tracker::latexdiff::{self, RevisionDiffResult};
 use crate::tracker::snapshots::{self, FileDiff, Snapshot};
 use crate::tracker::{
     split, CommentDraft, DeadlineAlert, ReviewComment, ReviewCommentUpdate, ReviewRound,
@@ -349,4 +351,76 @@ pub async fn get_project_readiness(
         ))
     })
     .await
+}
+
+// ---------- v0.2 Free features: Revision Diff PDF (latexdiff) & Git Remote Sync ----------
+
+#[tauri::command]
+pub async fn generate_revision_diff_pdf(
+    state: State<'_, AppState>,
+    project_id: i64,
+    from_commit: String,
+    to_commit: Option<String>,
+) -> AppResult<RevisionDiffResult> {
+    let (dir, main_file) = state.with_lib(|l| {
+        let p = l.get_project(project_id)?;
+        Ok((l.project_dir(&p), p.main_file))
+    })?;
+    blocking(move || {
+        latexdiff::build_revision_diff_pdf(&dir, &main_file, &from_commit, to_commit.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_git_remote_status(
+    state: State<'_, AppState>,
+    project_id: i64,
+) -> AppResult<GitRemoteStatus> {
+    let dir = state.with_lib(|l| {
+        let p = l.get_project(project_id)?;
+        Ok(l.project_dir(&p))
+    })?;
+    blocking(move || git_remote::remote_status(&dir)).await
+}
+
+#[tauri::command]
+pub async fn set_git_remote(
+    state: State<'_, AppState>,
+    project_id: i64,
+    url: String,
+    branch: String,
+) -> AppResult<GitRemoteStatus> {
+    let dir = state.with_lib(|l| {
+        let p = l.get_project(project_id)?;
+        Ok(l.project_dir(&p))
+    })?;
+    blocking(move || git_remote::configure_remote(&dir, &url, &branch)).await
+}
+
+#[tauri::command]
+pub async fn git_push_remote(
+    state: State<'_, AppState>,
+    project_id: i64,
+    commit_message: String,
+    token: Option<String>,
+) -> AppResult<GitSyncResult> {
+    let dir = state.with_lib(|l| {
+        let p = l.get_project(project_id)?;
+        Ok(l.project_dir(&p))
+    })?;
+    blocking(move || git_remote::push_remote(&dir, &commit_message, token.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn git_pull_remote(
+    state: State<'_, AppState>,
+    project_id: i64,
+    token: Option<String>,
+) -> AppResult<GitSyncResult> {
+    let dir = state.with_lib(|l| {
+        let p = l.get_project(project_id)?;
+        Ok(l.project_dir(&p))
+    })?;
+    blocking(move || git_remote::pull_remote(&dir, token.as_deref())).await
 }

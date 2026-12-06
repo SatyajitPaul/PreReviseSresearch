@@ -5,9 +5,11 @@ import {
   Copy,
   CornerDownRight,
   FileText,
+  LayoutList,
   Link2,
   Plus,
   Search,
+  Table2,
   Trash2,
 } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -25,6 +27,7 @@ import {
   useUnlinkProjectItem,
 } from "@/lib/queries";
 import type { PaperRole, Project } from "@/lib/types";
+import { LitMatrixView } from "./LitMatrixView";
 
 const ROLES: { value: PaperRole; label: string }[] = [
   { value: "related", label: "Related Work" },
@@ -42,6 +45,7 @@ export function RelatedPapersTab({ project }: { project: Project }) {
   const linkItem = useLinkProjectItem(project.id);
   const unlinkItem = useUnlinkProjectItem(project.id);
 
+  const [viewMode, setViewMode] = useState<"list" | "matrix">("list");
   const [pickerOpen, setPickerOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [role, setRole] = useState<PaperRole>("related");
@@ -78,9 +82,37 @@ export function RelatedPapersTab({ project }: { project: Project }) {
               ({citedCount} cited), plus uncited background or baseline papers you link manually.
             </p>
           </div>
-          <Button size="sm" variant="primary" onClick={() => setPickerOpen((o) => !o)}>
-            <Plus size={13} /> {pickerOpen ? "Close picker" : "Link library paper"}
-          </Button>
+          <div className="flex items-center gap-2">
+            <div className="inline-flex rounded-lg border border-line bg-sunken/70 p-0.5 text-[12px]">
+              <button
+                type="button"
+                onClick={() => setViewMode("list")}
+                className={clsx(
+                  "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition",
+                  viewMode === "list"
+                    ? "bg-panel text-ink shadow-sm"
+                    : "text-muted hover:text-ink",
+                )}
+              >
+                <LayoutList size={12} /> List
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("matrix")}
+                className={clsx(
+                  "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition",
+                  viewMode === "matrix"
+                    ? "bg-panel text-ink shadow-sm"
+                    : "text-muted hover:text-ink",
+                )}
+              >
+                <Table2 size={12} /> Comparison Matrix
+              </button>
+            </div>
+            <Button size="sm" variant="primary" onClick={() => setPickerOpen((o) => !o)}>
+              <Plus size={13} /> {pickerOpen ? "Close picker" : "Link library paper"}
+            </Button>
+          </div>
         </div>
 
         {/* Undefined citations warning */}
@@ -179,8 +211,10 @@ export function RelatedPapersTab({ project }: { project: Project }) {
           </div>
         )}
 
-        {/* Linked & Cited Papers List */}
-        {papers.length === 0 ? (
+        {/* Linked & Cited Papers List OR Literature Comparison Matrix */}
+        {viewMode === "matrix" ? (
+          <LitMatrixView project={project} papers={papers} />
+        ) : papers.length === 0 ? (
           <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-line py-14 text-center text-[13px] text-muted">
             <BookOpen size={26} className="mb-2 opacity-50" />
             <div>No Library papers cited or linked to this manuscript yet.</div>
