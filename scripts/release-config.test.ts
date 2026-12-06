@@ -227,7 +227,9 @@ describe(".github/workflows/release.yml", () => {
   });
 
   it("sets the version and updater endpoint, and fetches Tectonic, before building", () => {
-    expect(text).toMatch(/node\s+scripts\/set-version\.mjs\s+.*--repo\s+\$\{\{\s*github\.repository\s*\}\}/);
+    expect(text).toMatch(
+      /node\s+scripts\/set-version\.mjs\s+.*--repo(?:\s+|=)["']?\$\{\{\s*github\.repository\s*\}\}["']?/,
+    );
     expect(text).toMatch(/node\s+scripts\/fetch-tectonic\.mjs/);
     expect(text).toMatch(/github\.run_number/);
   });
@@ -299,14 +301,14 @@ function repoFiles(): string[] {
 }
 
 describe("security", () => {
-  // This file is skipped by the scan; the concatenation only keeps a plain grep for the phrase quiet.
+  // All needles are assembled at runtime so this file (or any copy of it) never contains them verbatim.
   const SECRET = "secret" + " key";
   const plainHeader = new RegExp(`untrusted comment:[^\\n]*${SECRET}`, "i");
-  // Tauri stores the key file base64-encoded; these are the encodings of the two possible headers.
-  const b64Headers = [
-    "dW50cnVzdGVkIGNvbW1lbnQ6IHJzaWduIGVuY3J5cHRlZCBzZWNyZXQga2V5", // "untrusted comment: rsign encrypted secret key"
-    "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIGVuY3J5cHRlZCBzZWNyZXQga2V5", // "...: minisign encrypted secret key"
-  ];
+  // Tauri stores the key file base64-encoded, so also look for the base64 of the full header line
+  // (both headers are a multiple of 3 bytes long, so their encoding is a stable prefix).
+  const b64Headers = ["rsign", "minisign"].map((tool) =>
+    Buffer.from(`untrusted comment: ${tool} encrypted ${SECRET}`).toString("base64"),
+  );
 
   it("no tracked or untracked file contains a minisign/rsign private key", () => {
     const self = path.relative(root, fileURLToPath(import.meta.url));
