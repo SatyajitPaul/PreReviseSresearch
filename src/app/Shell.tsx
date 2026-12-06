@@ -3,7 +3,6 @@ import { BookOpen, KanbanSquare, PenLine, Settings } from "lucide-react";
 import { NavLink, Outlet } from "react-router-dom";
 import appIcon from "@/assets/app-icon.svg";
 import type { LibraryInfo } from "@/lib/types";
-import { UpdateBanner } from "./UpdateBanner";
 
 const NAV = [
   { to: "/library", label: "Library", icon: BookOpen },
@@ -32,7 +31,6 @@ export function Shell({ library }: { library: LibraryInfo }) {
       <main className="min-w-0 flex-1">
         <Outlet />
       </main>
-      <UpdateBanner />
     </div>
   );
 }
