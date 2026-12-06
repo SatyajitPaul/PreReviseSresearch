@@ -12,7 +12,7 @@ A local-first desktop app (Tauri 2, macOS + Windows) for research students: coll
 | 5. LaTeX editor + Tectonic compile + PDF preview | ✅ |
 | 6. SyncTeX, `\cite` autocomplete, auto `refs.bib` | ✅ |
 | 7. Submission/revision tracker, response letters, snapshots | ⏳ |
-| 8. Packaging & CI (dmg, msi), updater | ⏳ |
+| 8. App icon, auto-updater, release CI (macOS dmg + Windows installer) | ✅ |
 
 ## Reading PDFs
 - **Opening:** double-click a paper (or press Enter) in the Library to open it in the built-in reader. It reopens at the page where you left off.
