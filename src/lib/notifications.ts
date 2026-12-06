@@ -25,43 +25,66 @@ export function notificationText(a: DeadlineAlert): { title: string; body: strin
   return { title, body };
 }
 
-function loadSent(): string[] {
+/**
+ * `localStorage["prr.notified"]` holds `{ [libraryRoot]: key[] }` (at most 500 keys each), so two
+ * libraries with the same project ids don't silence each other. A legacy flat array is adopted by
+ * the current library.
+ */
+type SentStore = Record<string, string[]>;
+
+const strings = (x: unknown): string[] =>
+  Array.isArray(x) ? x.filter((k): k is string => typeof k === "string") : [];
+
+function loadStore(root: string): SentStore {
   try {
-    const v = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]");
-    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+    const v: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}");
+    if (Array.isArray(v)) return { [root]: strings(v) };
+    if (v && typeof v === "object") {
+      return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, strings(x)]));
+    }
   } catch {
-    return [];
+    // Corrupt value: start over.
   }
+  return {};
 }
 
-function saveSent(keys: string[]) {
+function saveStore(store: SentStore) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(keys.slice(-MAX_KEYS)));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
   } catch {
     // Storage full or unavailable: worst case we notify twice.
   }
 }
 
 let running = false;
+/** Once the user declined, don't ask again in this app session. */
+let permissionDenied = false;
 
 async function checkOnce() {
-  if (running) return;
+  if (running || permissionDenied) return;
   running = true;
   try {
+    const lib = await api.currentLibrary();
+    if (!lib) return;
     const alerts = await api.upcomingDeadlines(WINDOW_DAYS);
-    const sentList = loadSent();
+    const store = loadStore(lib.root);
+    const sentList = store[lib.root] ?? [];
     const due = pickNotifications(alerts, new Set(sentList));
     if (!due.length) return;
     // Loaded lazily: keeps the plugin out of the main chunk and out of unit tests.
     const n = await import("@tauri-apps/plugin-notification");
     let granted = await n.isPermissionGranted();
     if (!granted) granted = (await n.requestPermission()) === "granted";
-    if (!granted) return;
+    if (!granted) {
+      permissionDenied = true;
+      return;
+    }
     for (const a of due) {
       n.sendNotification(notificationText(a));
       sentList.push(notificationKey(a));
     }
-    saveSent(sentList);
+    store[lib.root] = sentList.slice(-MAX_KEYS);
+    saveStore(store);
   } catch (e) {
     console.warn("deadline check failed", e);
   } finally {

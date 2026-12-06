@@ -205,7 +205,7 @@ function Header({ project }: { project: Project }) {
             setStage.mutate(
               { id: project.id, stage, note },
               {
-                onSuccess: () => toast.success(`Moved to ${stageLabel(stage)}. Snapshot saved`),
+                onSuccess: () => toast.success(`Moved to ${stageLabel(stage)}`),
                 onError: (e) => toast.error(errorMessage(e)),
               },
             );
