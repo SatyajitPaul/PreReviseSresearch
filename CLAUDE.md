@@ -1,6 +1,6 @@
 # PreReviseResearch
 
-A Tauri 2 desktop app (macOS + Windows) for research students. It manages a local-first paper library, reads and annotates PDFs, writes LaTeX with a live PDF preview, and tracks submission and revision. See `README.md` for features and milestone status.
+A Tauri 2 desktop app (macOS + Windows) for research students. It manages a local-first paper library, reads and annotates PDFs, writes LaTeX with a live PDF preview, and tracks submission and revision. See `README.md` for features and `docs/ROADMAP.md` for milestone status.
 
 > **New session? Read `docs/ROADMAP.md` first.** It has what's done, the open release item, the full M7 (tracker) spec, the backlog and handoff notes. Feature contracts live in `docs/contracts/`.
 
@@ -49,7 +49,7 @@ The user wants a team working **in parallel**: the **lead developer is the main 
    - Resolve conflicts in shared registration files (`src-tauri/src/lib.rs`, `src/App.tsx`).
 4. **Verify.** Send `test-engineer` a phase 2 request (SendMessage) to run all checks, perf budgets and a diff review on the merged `main`.
 5. **Fix loop.** Route each finding to the owning agent via SendMessage (they keep their context), merge, and re-verify.
-6. **Ship (lead).** Run `pnpm tauri dev`, check the feature in the real app, update `README.md` status, commit, and report to the user.
+6. **Ship (lead).** Run `pnpm tauri dev`, check the feature in the real app, update the status in `docs/ROADMAP.md` (and README features if user-visible), commit, and report to the user.
 
 Small one-layer changes (a few lines) skip the team; the lead does them directly.
 

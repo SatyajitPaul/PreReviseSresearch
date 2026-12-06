@@ -39,7 +39,9 @@
     ],
     "createUpdaterArtifacts": true,
     "category": "Education",
-    "shortDescription": "Manage, read and write research papers",
+    "shortDescription": "Research paper manager, PDF reader, LaTeX editor and submission tracker",
+    "longDescription": "PreReviseResearch is a free, open-source, local-first desktop app for research students: collect and annotate papers, write LaTeX with a live PDF preview and citations from your library, and track manuscripts through submission, peer review and revision.",
+    "copyright": "Copyright © 2026 PreReviseResearch contributors. Licensed under Apache-2.0.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

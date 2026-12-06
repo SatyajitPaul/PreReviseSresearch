@@ -1,6 +1,13 @@
 {
   "name": "prereviseresearch",
   "private": true,
+  "description": "Free, open-source research paper manager, PDF reader, LaTeX editor and submission tracker for macOS and Windows",
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/SatyajitPaul/PreReviseSresearch",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/SatyajitPaul/PreReviseSresearch.git"
+  },
   "version": "0.1.0",
   "type": "module",
   "scripts": {

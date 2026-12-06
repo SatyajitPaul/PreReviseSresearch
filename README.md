@@ -1,98 +1,152 @@
+<div align="center">
+
+<img src="src-tauri/icons/128x128@2x.png" width="128" height="128" alt="PreReviseResearch app icon">
+
 # PreReviseResearch
 
-A local-first desktop app (Tauri 2, macOS + Windows) for research students: collect papers, read and annotate them, write in LaTeX with a live PDF, and track manuscripts through submission and revision.
+### Research paper manager, PDF reader, LaTeX editor and submission tracker for macOS and Windows
 
-## Status
-| Milestone | State |
+**Collect papers → read and annotate → write in LaTeX → submit → answer reviewers.**
+One free, open-source, local-first desktop app for PhD students, graduate students and academic researchers.
+
+[![Latest release](https://img.shields.io/github/v/release/SatyajitPaul/PreReviseSresearch?label=download&sort=semver)](https://github.com/SatyajitPaul/PreReviseSresearch/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/SatyajitPaul/PreReviseSresearch/total)](https://github.com/SatyajitPaul/PreReviseSresearch/releases)
+[![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows-blue)](#download)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-green)](LICENSE)
+[![Built with Tauri](https://img.shields.io/badge/built%20with-Tauri%202-24C8DB)](https://tauri.app)
+
+[**Download**](#download) · [Features](#features) · [FAQ](#faq) · [Build from source](#build-from-source)
+
+</div>
+
+---
+
+Most researchers juggle four or five tools: a **reference manager** (Zotero, Mendeley), a **PDF reader** for highlights, an **online LaTeX editor** (Overleaf), and a spreadsheet or sticky notes to track **journal submissions and reviewer comments**. PreReviseResearch puts the whole paper lifecycle into one fast native app. Your files stay on your computer, and it works offline.
+
+- 📚 **Reference library.** Add papers by **DOI**, **arXiv ID** or by dropping a **PDF**. Metadata is filled in automatically. Import from **Zotero**, **BibTeX** and **CSL-JSON**.
+- 📖 **PDF reader with annotations.** Highlights in five colours, sticky notes, area selections, per-paper notes, full-text search across everything, and **Markdown export** of your notes.
+- ✍️ **Offline LaTeX editor.** Write LaTeX with a **live PDF preview**, journal templates (IEEE, ACM, Springer LNCS, Elsevier), SyncTeX, `\cite` autocomplete from your library, and an automatic bibliography. No TeX installation needed.
+- 🗂️ **Submission and revision tracker.** A Kanban board from idea to acceptance, deadlines with reminders, reviewer comments split into a checklist, a **generated response-to-reviewers letter**, and version snapshots with diffs.
+- 🔒 **Private and local-first.** One plain folder on disk that you can sync with iCloud, Dropbox or OneDrive. No account, no cloud lock-in, no AI.
+- 🔄 **Automatic updates.** Signed updates install in one click.
+
+## Download
+
+**[⬇️ Download the latest release](https://github.com/SatyajitPaul/PreReviseSresearch/releases/latest)**
+
+| Platform | File |
 |---|---|
-| 1. Scaffold, SQLite + migrations, library folder wizard, settings | ✅ |
-| 2. Library: DOI/arXiv add, PDF drop with ID detection, tags, collections, full-text search | ✅ |
-| 3. BibTeX / CSL-JSON / Zotero import & export | ✅ |
-| 4. Built-in PDF reader with highlights & notes | ✅ |
-| 5. LaTeX editor + Tectonic compile + PDF preview | ✅ |
-| 6. SyncTeX, `\cite` autocomplete, auto `refs.bib` | ✅ |
-| 7. Submission/revision tracker, response letters, snapshots | ⏳ |
-| 8. App icon, auto-updater, release CI (macOS dmg + Windows installer) | ✅ |
+| macOS, Apple Silicon (M1/M2/M3/M4) | `PreReviseResearch_<version>_aarch64.dmg` |
+| macOS, Intel | `PreReviseResearch_<version>_x64.dmg` |
+| Windows 10/11, 64-bit | `PreReviseResearch_<version>_x64-setup.exe` |
 
-## Reading PDFs
-- **Opening:** double-click a paper (or press Enter) in the Library to open it in the built-in reader. It reopens at the page where you left off.
-- **Tools:**
-  - **Select:** a popover lets you highlight, copy the quote, or copy it with its `\cite{key}`.
-  - **Highlight (H):** five colours.
-  - **Sticky note (N):** click to place a note.
-  - **Area (A):** drag to box a figure or equation.
-- **Navigating:** thumbnails and outline on the left. Find in the PDF with `⌘/Ctrl+F`.
-- **Annotations and notes:** the right sidebar lists your annotations (jump, recolour, comment, delete) and has a notes editor per paper. **Export notes** saves everything as Markdown.
-- **Search:** Library search also finds papers by the text of your highlights, comments and notes.
+Requires macOS 11 Big Sur or later, or Windows 10/11 x64. The Windows installer is per-user and needs no admin rights.
 
-## Writing in LaTeX
-- **Templates:** Article, IEEE, ACM, Springer LNCS, Elsevier, thesis chapter.
-- **Compiling:** uses the bundled [Tectonic](https://tectonic-typesetting.github.io) engine, which runs BibTeX and reruns automatically. The first compile downloads the packages it needs, then they're cached.
-- **Bibliography:** `refs.bib` is regenerated from your library on every compile, from whatever you `\cite`. Put hand-written entries in a separate `.bib` file.
-- **Shortcuts:**
-  - `⌘/Ctrl+S` saves and compiles
-  - `⌘/Ctrl+Enter` compiles
-  - `⌘/Ctrl+J` shows the current line in the PDF; double-click the PDF to jump back to the source
-  - `⌘/Ctrl+Shift+C` opens the citation picker
-- **Autocomplete:** `\cite{` searches your library by author, title or year. `\ref{` completes your labels, `\includegraphics{` completes project files, and `\` offers commands and snippets.
-- **Figures:** drag images onto the editor. They're copied to `figures/` and a figure block is inserted.
+> **First launch:** the builds aren't signed with an Apple or Microsoft certificate yet, so you'll need to confirm once. Updates after that install without this step.
+> - **macOS:** drag the app to Applications, then right-click it → **Open** → **Open**. If macOS says the app is "damaged", run `xattr -cr /Applications/PreReviseResearch.app` once in Terminal.
+> - **Windows:** when SmartScreen says "Windows protected your PC", click **More info** → **Run anyway**.
 
-## Develop
-Requires Node ≥ 20, Rust (pinned by `rust-toolchain.toml`) and, on macOS, the Xcode Command Line Tools.
+## Features
+
+### Reference manager and citation library
+- **Add papers in seconds:** paste a DOI (`10.1038/…`) or arXiv ID (`2401.01234`), and the title, authors, venue and year come from Crossref or arXiv.
+- **Drop PDFs** onto the window. The DOI or arXiv ID is detected inside the file and its metadata looked up.
+- **Organize** with tags, collections, reading status and stable citation keys.
+- **Full-text search** across titles, authors, abstracts, PDF text, your highlights and your notes.
+- **Import** your existing library from **Zotero** (directly from `zotero.sqlite`), **BibTeX** (`.bib`) or **CSL-JSON**. **Export** any selection to BibTeX.
+
+### PDF reader with highlights and notes
+- A built-in PDF viewer that reopens each paper at the page where you left off.
+- **Highlight** text in five colours (`H`), add **sticky notes** (`N`), or box a figure or equation as an **area** (`A`).
+- **Copy a quote with its `\cite{key}`**, ready to paste into your paper.
+- Thumbnails, document outline and find in PDF (`⌘/Ctrl+F`).
+- A notes editor per paper. **Export all annotations and notes as Markdown** for Obsidian, Notion or a literature review.
+
+### LaTeX editor with live PDF preview (an offline Overleaf alternative)
+- **Templates:** Article, IEEE conference, ACM, Springer LNCS, Elsevier, thesis chapter.
+- **Compilation** uses the bundled [Tectonic](https://tectonic-typesetting.github.io) engine. There's no TeX Live or MiKTeX to install; it runs BibTeX and reruns automatically. Packages download once on first use and are cached.
+- **SyncTeX** both ways: `⌘/Ctrl+J` jumps from source to PDF, and double-clicking the PDF jumps back to the source line.
+- **Citations from your library:** `\cite{` autocompletes by author, title or year, and `refs.bib` is generated from what you cite. Hand-written `.bib` files are never touched.
+- **Autocomplete** for `\ref{}` labels, `\includegraphics{}` paths, commands and snippets. A problems panel turns TeX errors into readable messages.
+- **Figures:** drag images onto the editor to copy them into `figures/` and insert a figure block.
+- **Overleaf projects** open as-is: copy the folder in, including your own `.bib`, and compile.
+
+### Journal submission and peer-review tracker
+- **Kanban board** of your papers by stage: Idea → Drafting → Internal review → Submitted → Under review → Revise → Resubmitted → Accepted.
+- **Deadlines** for submissions and reviewer responses, with desktop notifications 7 days, 1 day and on the day.
+- **Reviewer comments:** paste the decision letter and it's split into individual comments ("Reviewer 1", numbered points, `R1.2` …). Track each one as open, addressed or rebutted, write your response, and link it to the line in your manuscript.
+- **Response letter generator:** a typeset **response to reviewers** PDF, with each reviewer comment quoted and your answer beneath.
+- **Version snapshots:** an automatic snapshot every time you submit, compare any two versions side by side, and restore an earlier draft.
+
+### Local-first and private
+- Everything lives in one library folder: `prr.sqlite`, `pdfs/` and `projects/<paper>/`. Keep it in **iCloud Drive, Dropbox or OneDrive** to use it on more than one computer. A lock file warns you if the library is already open elsewhere.
+- No account and no telemetry. The app only goes online to look up DOI/arXiv metadata, download LaTeX packages and check for updates.
+
+## Keyboard shortcuts
+
+| Action | macOS | Windows |
+|---|---|---|
+| Save and compile | `⌘S` | `Ctrl+S` |
+| Compile | `⌘↵` | `Ctrl+Enter` |
+| Show the current line in the PDF (SyncTeX) | `⌘J` | `Ctrl+J` |
+| Insert a citation | `⌘⇧C` | `Ctrl+Shift+C` |
+| Find in PDF | `⌘F` | `Ctrl+F` |
+| Highlight / note / area tool (reader) | `H` / `N` / `A` | `H` / `N` / `A` |
+
+## FAQ
+
+**Is PreReviseResearch free?**
+Yes. It's free and open source under the [Apache 2.0 license](LICENSE).
+
+**Is it a Zotero or Mendeley alternative?**
+It covers the core of a reference manager: DOI/arXiv import, PDF storage, annotations, tags, collections and BibTeX export. It can import your Zotero library directly. Unlike Zotero, it also includes a LaTeX editor and a submission tracker, so references flow straight into your paper.
+
+**Can I use it as an offline Overleaf alternative?**
+Yes. It compiles LaTeX locally with Tectonic, so you can write on a plane. The first compile of a new document class downloads its packages; after that, everything works offline. Overleaf projects can be copied in and compiled as they are.
+
+**Do I need to install TeX Live or MiKTeX?**
+No. The LaTeX engine is bundled with the app.
+
+**Does it support biblatex/biber?**
+Not yet; Tectonic doesn't support biber. Templates use natbib and BibTeX, which most journals accept.
+
+**Does it use AI or send my papers anywhere?**
+No. Version 1 has no AI features, and your PDFs, notes and manuscripts never leave your computer.
+
+**Which platforms are supported?**
+macOS 11+ (Apple Silicon and Intel) and Windows 10/11 (x64). Linux isn't planned for now.
+
+**How do updates work?**
+The app checks GitHub Releases at start-up and every few hours. When a new version is out, a banner offers **Update & restart**. Updates are verified with a signing key before they're installed.
+
+## Build from source
+
+PreReviseResearch is built with [Tauri 2](https://tauri.app) (Rust), React 19, TypeScript, Vite, Tailwind CSS, CodeMirror 6, pdf.js, SQLite (FTS5) and Tectonic.
+
+Requires Node ≥ 20, [pnpm](https://pnpm.io), Rust (pinned by `rust-toolchain.toml`) and, on macOS, the Xcode Command Line Tools. On Windows, you need the [Tauri prerequisites](https://tauri.app/start/prerequisites/).
 
 ```sh
 pnpm install
-pnpm fetch:tectonic       # download the LaTeX engine sidecar (also run automatically by tauri dev/build)
-pnpm tauri dev           # run the app
-cd src-tauri && cargo test # backend tests
-pnpm typecheck
-pnpm test                # frontend unit tests
+pnpm tauri dev                        # run the app (downloads the Tectonic sidecar first)
+pnpm typecheck && pnpm test           # frontend checks
+cd src-tauri && cargo test            # backend tests
+pnpm tauri build                      # build an installer for your platform
 ```
 
-### Notes for this machine
-- Homebrew's `node` is currently broken (missing `libsimdutf`). Use the working Node at `/usr/local/bin`:
-  `export PATH=/usr/local/bin:$PATH` (or fix it with `brew reinstall simdutf node`).
-- The Xcode license hasn't been accepted, so build with the Command Line Tools:
-  `export DEVELOPER_DIR=/Library/Developer/CommandLineTools` (or run `sudo xcodebuild -license` once).
+Project layout:
+- `src-tauri/src/` is the Rust backend: library, import/export, PDF annotations, LaTeX projects and compilation, tracker, snapshots.
+- `src/` is the React UI.
 
-## Library folder
-```
-<Library>/prr.sqlite   pdfs/<citekey>.pdf   projects/<slug>/
-```
-You can keep it in iCloud, Dropbox or OneDrive. A lock file warns you when the library is already open on another computer.
+See [`docs/ROADMAP.md`](docs/ROADMAP.md) for status and plans, and [`docs/RELEASING.md`](docs/RELEASING.md) for how releases and auto-updates work.
 
-## Releases & updates
-PreReviseResearch ships for **macOS** (Apple Silicon and Intel, macOS 11+) and **Windows** x64. Installed apps update themselves.
+## Contributing
 
-### How a release happens
-- Every push to `main` or `master` runs `.github/workflows/release.yml`. It publishes version `MAJOR.MINOR.<run number>`, where MAJOR.MINOR comes from `package.json` (for example `0.1.57`). Change MAJOR.MINOR in `package.json` to start a new series. The committed version stays `x.y.0`, because CI sets the real one with `node scripts/set-version.mjs <version> --repo <owner/name>`.
-- The workflow runs the same checks as CI first (`.github/workflows/ci.yml`: typecheck, frontend tests and build, `cargo test`, `cargo clippy`). It then creates a draft release `v<version>`, builds the `.dmg` files and the Windows installer, uploads them with their updater signatures, builds `latest.json` from the uploaded files (it refuses to publish unless macOS Apple Silicon, macOS Intel and Windows are all present), and publishes the release as "latest". If a build fails, use "Re-run failed jobs": the draft and the files already uploaded are reused. Drafts from older failed runs are deleted by the next release. Manual runs (`workflow_dispatch`) only release from `main` or `master`.
-- The app checks `https://github.com/<owner>/<repo>/releases/latest/download/latest.json` shortly after start-up and every 6 hours, or when you click Settings → About & updates → Check for updates. Updates are verified with the Tauri updater key (public key in `src-tauri/tauri.conf.json`). That key is separate from Apple or Windows code signing.
-- Pull requests and pushes to other branches only run CI.
+Issues and pull requests are welcome: bug reports, journal templates, reviewer-comment formats the splitter misses, and translations. Please run the checks above before opening a PR.
 
-### One-time setup
-1. Create the GitHub repository and push: `gh repo create <name> --public --source . --push`, or add a remote and `git push -u origin main`.
-2. Add the updater signing key as a repository secret (Settings → Secrets and variables → Actions), for example with `gh`:
-   ```sh
-   gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.tauri/prereviseresearch.key
-   ```
-   The key has an empty password, so `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` can be left unset (GitHub doesn't store empty secrets, and a missing secret counts as an empty password). Set it only if you later use a key with a password. Never commit the private key. If you lose it, installed apps can't verify new updates.
-3. Push to `main`. The first release appears under Releases a few minutes later.
+## License
 
-### Installing an unsigned build for the first time
-The builds aren't signed with an Apple or Microsoft certificate yet, so the first launch needs one confirmation. Later updates install without this step.
-- **macOS:** drag the app to Applications, then right-click it → **Open** → **Open**. If macOS says the app is damaged, run `xattr -cr /Applications/PreReviseResearch.app` once.
-- **Windows:** when SmartScreen says "Windows protected your PC", click **More info** → **Run anyway**. The installer is per-user and needs no admin rights.
+[Apache License 2.0](LICENSE). The bundled Tectonic engine is MIT-licensed.
 
-### Adding code signing later
-Add these repository secrets and the next release is signed. No code changes are needed, because the workflow only uses the secrets that are set.
-- **macOS (Developer ID + notarization):**
-  - `APPLE_CERTIFICATE`: base64 of the exported `.p12`
-  - `APPLE_CERTIFICATE_PASSWORD`
-  - `APPLE_SIGNING_IDENTITY`, for example `Developer ID Application: Your Name (TEAMID)`
-  - `APPLE_ID`, `APPLE_PASSWORD` (an app-specific password) and `APPLE_TEAM_ID`, used for notarization
-- **Windows (Authenticode):**
-  - `WINDOWS_CERTIFICATE`: base64 of the `.pfx`
-  - `WINDOWS_CERTIFICATE_PASSWORD`
+---
 
-  The workflow imports the certificate and sets `bundle.windows.certificateThumbprint` for that build.
+<sub>**Keywords:** research paper manager · reference manager · citation manager · academic writing app · LaTeX editor for Mac and Windows · offline Overleaf alternative · Zotero alternative · Mendeley alternative · PDF annotation tool for researchers · BibTeX manager · literature review tool · thesis writing software · journal submission tracker · peer review response letter generator · PhD student tools · graduate research software</sub>

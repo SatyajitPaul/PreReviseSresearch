@@ -4,6 +4,8 @@ version = "0.1.0"
 description = "PreReviseResearch - manage, read and write research papers"
 authors = ["PreReviseResearch"]
 edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/SatyajitPaul/PreReviseSresearch"
 
 [lib]
 name = "prereviseresearch_lib"
