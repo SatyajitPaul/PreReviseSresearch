@@ -1,0 +1,253 @@
+# Every push to main/master publishes PreReviseResearch v<MAJOR.MINOR from package.json>.<run number>
+# for macOS (Apple Silicon + Intel) and Windows x64. Installed apps pick it up through the updater,
+# which reads latest.json from the latest GitHub release. See README "Releases & updates".
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+concurrency: release
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    name: Check
+    uses: ./.github/workflows/ci.yml
+
+  create-release:
+    name: Create draft release
+    needs: check
+    runs-on: ubuntu-latest
+    outputs:
+      release_id: ${{ steps.release.outputs.release_id }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Compute version
+        id: version
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          version="$(node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            import { computeVersion } from "./scripts/lib/version.mjs";
+            const pkg = JSON.parse(readFileSync("package.json", "utf8"));
+            console.log(computeVersion(pkg.version, Number(process.env.RUN_NUMBER)));
+          ')"
+          echo "Version: $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Write release notes
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          notes="$RUNNER_TEMP/release-notes.md"
+          prev="$(git describe --tags --abbrev=0 --match 'v*' HEAD 2>/dev/null || true)"
+          {
+            echo "## What's changed"
+            echo
+            if [ -n "$prev" ]; then
+              git log "$prev..HEAD" --no-merges --pretty='- %s (%h)'
+            else
+              git log -n 30 --no-merges --pretty='- %s (%h)'
+            fi
+            echo
+            cat <<'EOF'
+          ## Download
+          - **macOS (Apple Silicon):** `PreReviseResearch_*_aarch64.dmg`
+          - **macOS (Intel):** `PreReviseResearch_*_x64.dmg`
+          - **Windows:** `PreReviseResearch_*_x64-setup.exe`
+
+          Already installed? The app updates itself: it offers this version automatically, or use Settings → About & updates → Check for updates.
+
+          ## First install (unsigned builds)
+          These builds aren't signed with an Apple or Microsoft certificate yet, so your computer asks you to confirm the first time. Updates are still verified with the app's own update key.
+
+          - **macOS:** drag the app to Applications, then right-click it → **Open** → **Open**. If macOS says the app "is damaged", run this in Terminal once:
+            `xattr -cr /Applications/PreReviseResearch.app`
+          - **Windows:** if SmartScreen shows "Windows protected your PC", click **More info** → **Run anyway**. The installer doesn't need admin rights.
+          EOF
+          } > "$notes"
+          cat "$notes"
+
+      - name: Create draft release
+        id: release
+        uses: actions/github-script@v7
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        with:
+          script: |
+            const fs = require("fs");
+            const version = process.env.VERSION;
+            const body = fs.readFileSync(`${process.env.RUNNER_TEMP}/release-notes.md`, "utf8");
+            const { data } = await github.rest.repos.createRelease({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              tag_name: `v${version}`,
+              target_commitish: context.sha,
+              name: `PreReviseResearch v${version}`,
+              body,
+              draft: true,
+              prerelease: false,
+            });
+            core.setOutput("release_id", String(data.id));
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: create-release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            target: aarch64-apple-darwin
+          - platform: macos-latest
+            target: x86_64-apple-darwin
+          - platform: windows-latest
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.platform }}
+    env:
+      VERSION: ${{ needs.create-release.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install Rust (version pinned by rust-toolchain.toml) and the ${{ matrix.target }} target
+        shell: bash
+        run: |
+          channel="$(tr -d '\r' < rust-toolchain.toml | sed -n 's/^channel *= *"\(.*\)".*/\1/p')"
+          echo "Rust toolchain: $channel"
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          # Run inside the repo so it applies to the toolchain pinned by rust-toolchain.toml.
+          rustup target add ${{ matrix.target }}
+          rustc --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: ${{ matrix.target }}
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Set version ${{ env.VERSION }} and updater endpoint
+        shell: bash
+        run: node scripts/set-version.mjs "$VERSION" --repo "${{ github.repository }}"
+
+      # Default shell (pwsh on Windows), so `tar` is the Windows bsdtar that can extract .zip
+      # rather than Git Bash's GNU tar.
+      - name: Fetch the Tectonic sidecar
+        run: node scripts/fetch-tectonic.mjs ${{ matrix.target }}
+
+      # Signing is optional: a secret is only exported when it is set, because empty
+      # variables break the Tauri bundler. Add the secrets later and builds get signed.
+      - name: Export code-signing secrets (only those that are set)
+        shell: bash
+        env:
+          SECRET_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          SECRET_APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          SECRET_APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          SECRET_APPLE_ID: ${{ secrets.APPLE_ID }}
+          SECRET_APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          SECRET_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          SECRET_WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          SECRET_WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY \
+                      APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID \
+                      WINDOWS_CERTIFICATE WINDOWS_CERTIFICATE_PASSWORD; do
+            src="SECRET_$name"
+            value="${!src}"
+            if [ -n "$value" ]; then
+              delim="EOF_${RANDOM}${RANDOM}${RANDOM}"
+              { echo "$name<<$delim"; printf '%s\n' "$value"; echo "$delim"; } >> "$GITHUB_ENV"
+              echo "Using $name"
+            fi
+          done
+
+      # Tauri reads the Apple variables itself. On Windows it signs with a certificate from the
+      # store, so import the .pfx and point bundle.windows.certificateThumbprint at it.
+      - name: Import the Windows signing certificate
+        if: runner.os == 'Windows' && env.WINDOWS_CERTIFICATE != ''
+        shell: pwsh
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP "signing-cert.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          if ($env:WINDOWS_CERTIFICATE_PASSWORD) {
+            $pw = ConvertTo-SecureString -String $env:WINDOWS_CERTIFICATE_PASSWORD -Force -AsPlainText
+            $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $pw
+          } else {
+            $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My
+          }
+          Remove-Item $pfx
+          $env:THUMBPRINT = $cert.Thumbprint
+          node -e 'const fs = require(`fs`); const f = `src-tauri/tauri.conf.json`; const c = JSON.parse(fs.readFileSync(f, `utf8`)); c.bundle.windows = { ...c.bundle.windows, certificateThumbprint: process.env.THUMBPRINT, digestAlgorithm: `sha256`, timestampUrl: `http://timestamp.digicert.com` }; fs.writeFileSync(f, JSON.stringify(c, null, 2) + `\n`);'
+
+      - name: Build and upload
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          releaseId: ${{ needs.create-release.outputs.release_id }}
+          tauriScript: pnpm tauri
+          args: --target ${{ matrix.target }}
+          includeUpdaterJson: true
+
+  publish:
+    name: Publish release
+    needs: [create-release, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish and mark as latest
+        uses: actions/github-script@v7
+        env:
+          RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
+        with:
+          script: |
+            await github.rest.repos.updateRelease({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              release_id: Number(process.env.RELEASE_ID),
+              draft: false,
+              make_latest: "true",
+            });
+
+  # If any build fails, remove the half-filled draft so it doesn't pile up.
+  cleanup:
+    name: Delete draft after a failed build
+    needs: [create-release, build]
+    if: failure() && needs.create-release.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        env:
+          RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
+        with:
+          script: |
+            await github.rest.repos.deleteRelease({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              release_id: Number(process.env.RELEASE_ID),
+            });

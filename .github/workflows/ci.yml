@@ -1,0 +1,68 @@
+# Checks for pull requests and feature branches. release.yml reuses this workflow (job `check`)
+# so a release is only built when these checks pass.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches-ignore:
+      - main
+      - master
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    name: Frontend (typecheck, tests, build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec tsc --noEmit
+      - run: pnpm test
+      - run: pnpm build
+
+  backend:
+    name: Backend (cargo test, clippy)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install Rust (version pinned by rust-toolchain.toml)
+        shell: bash
+        run: |
+          channel="$(tr -d '\r' < rust-toolchain.toml | sed -n 's/^channel *= *"\(.*\)".*/\1/p')"
+          echo "Rust toolchain: $channel"
+          rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt --no-self-update
+          rustc --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Fetch the Tectonic sidecar
+        run: node scripts/fetch-tectonic.mjs aarch64-apple-darwin
+
+      - name: cargo test
+        working-directory: src-tauri
+        run: cargo test
+
+      - name: cargo clippy
+        working-directory: src-tauri
+        run: cargo clippy --all-targets -- -D warnings

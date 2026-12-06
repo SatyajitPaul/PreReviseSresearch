@@ -32,7 +32,12 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": [
+      "app",
+      "dmg",
+      "nsis"
+    ],
+    "createUpdaterArtifacts": true,
     "category": "Education",
     "shortDescription": "Manage, read and write research papers",
     "icon": [
@@ -44,6 +49,26 @@
     ],
     "externalBin": [
       "binaries/tectonic"
-    ]
+    ],
+    "macOS": {
+      "signingIdentity": "-",
+      "minimumSystemVersion": "11.0"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVFNjc3Qjc2RjI1QTcxQ0UKUldUT2NWcnlkbnRuN24rVzZuUTBTRzNKVnJMVXBFUmcyNzMyZUN5Y1lhVWIxeEViTEJrMEZpYU8K",
+      "endpoints": [
+        "https://github.com/OWNER/REPO/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }
