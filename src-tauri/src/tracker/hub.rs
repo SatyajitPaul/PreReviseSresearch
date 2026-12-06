@@ -185,7 +185,7 @@ pub fn scan_tex_readiness(root: &Path) -> (usize, usize, usize) {
             labels.insert(cap[1].trim().to_string());
         }
         for cap in REF_RE.captures_iter(&clean) {
-            for k in cap[1].split(',').map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            for k in cap[1].split(',').map(str::trim).filter(|s| !s.is_empty()) {
                 refs.insert(k.to_string());
             }
         }

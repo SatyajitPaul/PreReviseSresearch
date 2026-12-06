@@ -55,7 +55,7 @@ fn which(exe: &str) -> Option<PathBuf> {
 /// Map a file name as TeX printed it in the log to a project-relative path.
 fn project_file_mapper(root: &Path) -> impl Fn(&str) -> Option<String> + '_ {
     move |name: &str| {
-        let n = name.trim_matches(|c| c == '"' || c == '\'').replace('\\', "/");
+        let n = name.trim_matches(['"', '\'']).replace('\\', "/");
         let n = n.strip_prefix("./").unwrap_or(&n);
         if n.is_empty() || n.contains("texmf") {
             return None;

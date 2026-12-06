@@ -12,6 +12,7 @@ pnpm install            # ALWAYS pnpm, never npm
 pnpm tauri dev          # run the app (fetches the Tectonic sidecar first)
 pnpm exec tsc --noEmit && pnpm test && pnpm build             # frontend checks
 cd src-tauri && cargo test && cargo clippy --all-targets -- -D warnings   # backend checks
+pnpm check                                                    # run BOTH frontend + backend checks (required before push)
 ```
 Rust is pinned in `rust-toolchain.toml`. Vite is pinned to 6.x (Node 20.11).
 
@@ -57,6 +58,7 @@ Small one-layer changes (a few lines) skip the team; the lead does them directly
 - Never edit a shipped migration. Validate UI paths with `projects::safe_join`. Slow commands must be `async`.
 - UI: use theme tokens (light and dark), keyboard shortcuts (`⌘` maps to `Ctrl`), and lazy-load heavy routes.
 - Dev/prod isolation: `pnpm tauri dev` and `pnpm tauri build --debug` automatically merge `src-tauri/tauri.dev.conf.json` (`com.prerevise.research.dev`, `[DEV]` window title) via `scripts/tauri.mjs`, Rust debug builds store settings in `PreReviseResearch-Dev/settings.json` (tests use a temp dir; override with `PRR_CONFIG_DIR`), debug builds refuse to open any library registered in production `PreReviseResearch/settings.json` (override with `PRR_ALLOW_PROD_LIBRARY=1`), and in-app updater installs are disabled in dev. Never weaken this isolation.
+- Pre-push gate: **NEVER push to GitHub unless BOTH frontend (`tsc --noEmit`, `vitest run`, `vite build`) AND backend (`cargo test`, `cargo clippy --all-targets -- -D warnings`) pass cleanly** (`pnpm check`). No buggy or partially tested code should ever be pushed to `origin`.
 - Commit only when the user or this workflow calls for it. Commit messages end with the attribution trailer from the session.
 
 <!-- claude-reflect: learned rules (saved from the band; edit freely) -->

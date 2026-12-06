@@ -116,7 +116,7 @@ pub fn enrich(p: &mut Problem) {
     if m.contains("Undefined control sequence") {
         let cmd = UNDEF_CMD_RE
             .captures(m)
-            .and_then(|c| c.get(1).or_else(|| c.get(2)).map(|x| x.as_str()))
+            .and_then(|c| c.get(1).or_else(|| c.get(2)).map(|m| m.as_str()))
             .and_then(|ctx| {
                 CMD_TOKEN_RE
                     .captures_iter(ctx)
@@ -330,14 +330,12 @@ pub fn locate_missing_positions(problems: &mut [Problem], root: &Path, main_file
         }
         if let Some(sym) = p.symbol.as_deref() {
             let needle = match p.code.as_deref() {
-                Some("undef_cite") => Some(format!("cite:{sym}")),
-                Some("undef_ref") => Some(format!("ref:{sym}")),
-                Some("multi_label") => Some(format!("\\label{{{sym}}}")),
-                _ => Some(sym.to_string()),
+                Some("undef_cite") => format!("cite:{sym}"),
+                Some("undef_ref") => format!("ref:{sym}"),
+                Some("multi_label") => format!("\\label{{{sym}}}"),
+                _ => sym.to_string(),
             };
-            if let Some((f, ln)) =
-                needle.and_then(|n| find_symbol_in_tex(&tex_files, &n, p.file.as_deref()))
-            {
+            if let Some((f, ln)) = find_symbol_in_tex(&tex_files, &needle, p.file.as_deref()) {
                 p.file = Some(f);
                 p.line = Some(ln);
                 continue;

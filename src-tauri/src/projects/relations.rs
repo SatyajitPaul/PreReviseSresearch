@@ -75,7 +75,7 @@ pub fn scan_project_citations(root: &Path) -> BTreeMap<String, Vec<CiteOccurrenc
     fn walk(root: &Path, dir: &Path, map: &mut BTreeMap<String, Vec<CiteOccurrence>>) {
         let Ok(rd) = fs::read_dir(dir) else { return };
         let mut entries: Vec<_> = rd.flatten().collect();
-        entries.sort_by_key(|e| e.file_name());
+        entries.sort_by_key(fs::DirEntry::file_name);
         for entry in entries {
             let name = entry.file_name().to_string_lossy().into_owned();
             if name.starts_with('.') || (dir == root && name == "build") {
@@ -91,7 +91,7 @@ pub fn scan_project_citations(root: &Path) -> BTreeMap<String, Vec<CiteOccurrenc
                     let no_verb = VERB_RE.replace_all(line_raw, "");
                     let clean = COMMENT_RE.replace_all(&no_verb, "$1");
                     for cap in CITE_RE.captures_iter(&clean) {
-                        for key in cap[1].split(',').map(|k| k.trim()).filter(|k| !k.is_empty() && *k != "*") {
+                        for key in cap[1].split(',').map(str::trim).filter(|k| !k.is_empty() && *k != "*") {
                             map.entry(key.to_string()).or_default().push(CiteOccurrence {
                                 file: rel.clone(),
                                 line: (idx + 1) as u32,

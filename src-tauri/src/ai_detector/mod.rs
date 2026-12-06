@@ -390,7 +390,7 @@ pub fn analyze_project_dir(root: &Path, main_file: &str) -> AiReport {
     fn walk(root: &Path, dir: &Path, skip_main: &str, out: &mut Vec<TextBlock>) {
         let Ok(rd) = fs::read_dir(dir) else { return };
         let mut entries: Vec<_> = rd.flatten().collect();
-        entries.sort_by_key(|e| e.file_name());
+        entries.sort_by_key(fs::DirEntry::file_name);
         for entry in entries {
             let name = entry.file_name().to_string_lossy().into_owned();
             if name.starts_with('.') || (dir == root && (name == "build" || name == "reviews")) {
@@ -448,8 +448,8 @@ const AI_DISCOURSE: &[&str] = &[
 
 fn tokenize_words(text: &str) -> Vec<String> {
     text.split(|c: char| !c.is_alphanumeric() && c != '\'' && c != '-')
-        .map(|w| w.trim_matches(|c| c == '\'' || c == '-').to_lowercase())
-        .filter(|w| w.chars().any(|c| c.is_alphabetic()))
+        .map(|w| w.trim_matches(['\'', '-']).to_lowercase())
+        .filter(|w| w.chars().any(char::is_alphabetic))
         .collect()
 }
 
@@ -608,7 +608,7 @@ fn extract_style(text: &str, para_word_counts: &[f64], para_sent_means: &[f64]) 
         let mut count = 0usize;
         let mut start = 0usize;
         while start + win <= n {
-            let uniq: HashSet<&str> = words[start..start + win].iter().map(|s| s.as_str()).collect();
+            let uniq: HashSet<&str> = words[start..start + win].iter().map(String::as_str).collect();
             sum += uniq.len() as f64 / win as f64;
             count += 1;
             start += stride;
@@ -1056,14 +1056,14 @@ pub fn analyze_blocks(blocks: &[TextBlock]) -> AiReport {
             label: "Word & char n-gram TF-IDF".into(),
             score: family_score(doc_tfidf * 0.65 + g("word_bigram_entropy") + g("char_trigram_entropy")),
             weight: 0.18,
-            detail: format!("TF-IDF log-odds {:+.2}", doc_tfidf),
+            detail: format!("TF-IDF log-odds {doc_tfidf:+.2}"),
         },
         AiSignalBreakdown {
             key: "style_consistency".into(),
             label: "Writing-style consistency".into(),
             score: ((max_drift * 160.0).round().clamp(0.0, 100.0)) as i64,
             weight: 0.08,
-            detail: format!("Max inter-section drift {:.2}", max_drift),
+            detail: format!("Max inter-section drift {max_drift:.2}"),
         },
     ];
 
@@ -1077,7 +1077,7 @@ pub fn analyze_blocks(blocks: &[TextBlock]) -> AiReport {
         })
         .collect();
 
-    spans.sort_by(|a, b| b.score.cmp(&a.score));
+    spans.sort_by_key(|b| std::cmp::Reverse(b.score));
 
     AiReport {
         overall_score: Some(overall),
