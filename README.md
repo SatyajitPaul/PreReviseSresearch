@@ -8,11 +8,22 @@ A local-first desktop app (Tauri 2, macOS + Windows) for research students: coll
 | 1. Scaffold, SQLite + migrations, library folder wizard, settings | ✅ |
 | 2. Library: DOI/arXiv add, PDF drop with ID detection, tags, collections, full-text search | ✅ |
 | 3. BibTeX / CSL-JSON / Zotero import & export | ✅ |
-| 4. Built-in PDF reader with highlights & notes | ⏳ |
+| 4. Built-in PDF reader with highlights & notes | ✅ |
 | 5. LaTeX editor + Tectonic compile + PDF preview | ✅ |
 | 6. SyncTeX, `\cite` autocomplete, auto `refs.bib` | ✅ |
 | 7. Submission/revision tracker, response letters, snapshots | ⏳ |
 | 8. Packaging & CI (dmg, msi), updater | ⏳ |
+
+## Reading PDFs
+- **Opening:** double-click a paper (or press Enter) in the Library to open it in the built-in reader. It reopens at the page where you left off.
+- **Tools:**
+  - **Select:** a popover lets you highlight, copy the quote, or copy it with its `\cite{key}`.
+  - **Highlight (H):** five colours.
+  - **Sticky note (N):** click to place a note.
+  - **Area (A):** drag to box a figure or equation.
+- **Navigating:** thumbnails and outline on the left. Find in the PDF with `⌘/Ctrl+F`.
+- **Annotations and notes:** the right sidebar lists your annotations (jump, recolour, comment, delete) and has a notes editor per paper. **Export notes** saves everything as Markdown.
+- **Search:** Library search also finds papers by the text of your highlights, comments and notes.
 
 ## Writing in LaTeX
 - **Templates:** Article, IEEE, ACM, Springer LNCS, Elsevier, thesis chapter.
