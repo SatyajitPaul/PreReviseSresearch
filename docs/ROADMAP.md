@@ -16,10 +16,10 @@ Last updated: 2026-12-06.
 | M4 | Built-in PDF reader: highlights, sticky notes, areas, notes, last page, Markdown export | ✅ Done | Contract: `docs/contracts/m4-reader.md`. **Not yet exercised by the user in the app.** |
 | M5 | LaTeX editor: projects, 6 templates, Tectonic compile, PDF preview, problems panel | ✅ Done | |
 | M6 | SyncTeX both ways, `\cite` autocomplete from library, auto bibliography | ✅ Done | Writes library entries to the file named in `\bibliography{…}`, never touches hand-written `.bib` |
-| **M7** | **Submission and revision tracker** | ⏳ **Next** | Full spec in §3. DB tables already exist. |
-| M8 | App icon, auto-updater, release CI (macOS + Windows) | ✅ Built, 🟡 first release not yet green | See §2. Contract: `docs/contracts/m8-release.md` |
+| M7 | Submission and revision tracker: Kanban, review rounds, comment splitter, response letter, git snapshots (private `.prr-snapshots/`), deadline notifications | ✅ Done | Contract: `docs/contracts/m7-tracker.md`. **Not yet clicked through by the user in the real app.** |
+| M8 | App icon, auto-updater, release CI (macOS + Windows) | ✅ Done | v0.1.3 published with signed latest.json for all 3 platforms. End-to-end update test still pending (§2 step 4). |
 
-Tests at `822fe73`: **75 Rust** (`cargo test`, 1 ignored manual test), **170 Vitest**, clippy `-D warnings` clean, `tsc` clean.
+Tests after M7: **159 Rust** (1 ignored manual test), **208 Vitest**, clippy `-D warnings` clean, `tsc` clean.
 
 ---
 
