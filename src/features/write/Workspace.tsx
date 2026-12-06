@@ -16,11 +16,12 @@ import {
   Play,
   X,
   FolderTree,
+  KanbanSquare,
   PanelBottom,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BEFORE_UPDATE_EVENT } from "@/lib/updater";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { Button, Kbd } from "@/components/ui";
 import { toast } from "@/components/toast";
 import { api, errorMessage } from "@/lib/ipc";
@@ -47,6 +48,12 @@ export function Workspace() {
   const { data: items = [] } = useItems({});
   const ws = useWorkspace();
   const editor = useRef<EditorHandle>(null);
+  // `?file=&line=` deep links (e.g. from a reviewer comment in the tracker).
+  const [searchParams] = useSearchParams();
+  const jumpFile = searchParams.get("file");
+  const jumpLine = Number(searchParams.get("line")) || undefined;
+  const jumpKey = jumpFile ? `${jumpFile}:${jumpLine ?? ""}` : null;
+  const jumpedFor = useRef<string | null>(null);
 
   const [sidebar, setSidebar] = useState<"files" | "outline">("files");
   const [showProblems, setShowProblems] = useState(false);
@@ -102,8 +109,21 @@ export function Workspace() {
     loadedFor.current = project.id;
     useWorkspace.getState().reset(project.id, project.mainFile);
     labelsByFile.current.clear();
-    openFile(project.mainFile);
+    // Open the main file first (so it has a tab), then any deep-linked file on top.
+    const file = jumpFile;
+    const line = jumpLine;
+    jumpedFor.current = jumpKey;
+    openFile(project.mainFile).then(() => (file ? openFile(file, line) : undefined));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project, openFile]);
+
+  // Later changes of `?file=&line=` while the workspace stays mounted.
+  useEffect(() => {
+    if (!project || loadedFor.current !== project.id) return;
+    if (!jumpFile || jumpKey === jumpedFor.current) return;
+    jumpedFor.current = jumpKey;
+    openFile(jumpFile, jumpLine);
+  }, [project, jumpFile, jumpLine, jumpKey, openFile]);
 
   useEffect(() => {
     // Index \label{}s across all .tex files once the file list is known.
@@ -370,6 +390,13 @@ export function Workspace() {
           </div>
         </div>
         <div className="flex-1" />
+        <Link
+          to={`/tracker/${id}`}
+          className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted hover:bg-sunken hover:text-ink"
+          title="Stage, reviews and snapshots for this paper"
+        >
+          <KanbanSquare size={13} /> Tracker
+        </Link>
         <Button size="sm" variant="ghost" onClick={() => setCiting(true)} title="Insert citation (⌘⇧C)">
           <BookMarked size={13} /> Cite
         </Button>

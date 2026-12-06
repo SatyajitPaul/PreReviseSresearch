@@ -1,6 +1,20 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./ipc";
-import type { Annotation, AnnotationInput, Item, ItemFilter, ItemNote, Settings } from "./types";
+import type {
+  Annotation,
+  AnnotationInput,
+  CommentDraft,
+  Item,
+  ItemFilter,
+  ItemNote,
+  Project,
+  ReviewComment,
+  ReviewCommentUpdate,
+  ReviewRound,
+  Settings,
+  Stage,
+  TrackerCard,
+} from "./types";
 
 export const keys = {
   library: ["library"] as const,
@@ -15,6 +29,14 @@ export const keys = {
   templates: ["templates"] as const,
   annotations: (itemId: number) => ["annotations", itemId] as const,
   itemNote: (itemId: number) => ["itemNote", itemId] as const,
+  // M7 tracker
+  trackerCards: ["trackerCards"] as const,
+  stageHistory: (projectId: number) => ["stageHistory", projectId] as const,
+  reviewRounds: (projectId: number) => ["reviewRounds", projectId] as const,
+  reviewComments: (roundId: number) => ["reviewComments", roundId] as const,
+  snapshots: (projectId: number) => ["snapshots", projectId] as const,
+  snapshotDiff: (projectId: number, from: string, to: string | null) =>
+    ["snapshotDiff", projectId, from, to] as const,
 };
 
 export const useLibrary = () => useQuery({ queryKey: keys.library, queryFn: api.currentLibrary });
@@ -153,4 +175,208 @@ export function useSetLastPage(itemId: number) {
     api.setLastPage(itemId, page).then(() =>
       qc.setQueryData<Item>(keys.item(itemId), (old) => (old ? { ...old, lastPage: page } : old)),
     );
+}
+
+// ---------- M7 tracker (docs/contracts/m7-tracker.md) ----------
+
+export const useTrackerCards = () =>
+  useQuery({ queryKey: keys.trackerCards, queryFn: api.listTrackerCards });
+export const useStageHistory = (projectId: number) =>
+  useQuery({ queryKey: keys.stageHistory(projectId), queryFn: () => api.listStageHistory(projectId) });
+export const useReviewRounds = (projectId: number) =>
+  useQuery({ queryKey: keys.reviewRounds(projectId), queryFn: () => api.listReviewRounds(projectId) });
+export const useReviewComments = (roundId: number) =>
+  useQuery({ queryKey: keys.reviewComments(roundId), queryFn: () => api.listReviewComments(roundId) });
+export const useSnapshots = (projectId: number) =>
+  useQuery({ queryKey: keys.snapshots(projectId), queryFn: () => api.listSnapshots(projectId) });
+/** `to = null` compares against the current working files, so it is never cached for long. */
+export const useSnapshotDiff = (projectId: number, from: string | null, to: string | null) =>
+  useQuery({
+    queryKey: keys.snapshotDiff(projectId, from ?? "", to),
+    queryFn: () => api.diffSnapshots(projectId, from!, to),
+    enabled: !!from,
+    staleTime: to ? Infinity : 0,
+    gcTime: 60_000,
+  });
+
+/** Stage change (it also snapshots on the backend). Optimistic on the board so drops feel instant. */
+export function useSetProjectStage() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: number; stage: Stage; note?: string }) =>
+      api.setProjectStage(v.id, v.stage, v.note ?? ""),
+    onMutate: async (v) => {
+      await qc.cancelQueries({ queryKey: keys.trackerCards });
+      const prev = qc.getQueryData<TrackerCard[]>(keys.trackerCards);
+      qc.setQueryData<TrackerCard[]>(keys.trackerCards, (old) =>
+        old?.map((c) => (c.project.id === v.id ? { ...c, project: { ...c.project, stage: v.stage } } : c)),
+      );
+      return { prev };
+    },
+    onError: (_e, _v, ctx) => ctx?.prev && qc.setQueryData(keys.trackerCards, ctx.prev),
+    onSuccess: (p) => qc.setQueryData<Project>(keys.project(p.id), p),
+    onSettled: (_p, _e, v) =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: keys.projects }),
+        qc.invalidateQueries({ queryKey: keys.project(v.id) }),
+        qc.invalidateQueries({ queryKey: keys.stageHistory(v.id) }),
+        qc.invalidateQueries({ queryKey: keys.snapshots(v.id) }),
+        qc.invalidateQueries({ queryKey: keys.trackerCards }),
+      ]),
+  });
+}
+
+/** Title / venue / deadline edits from the tracker header. */
+export function useUpdateProject() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (p: Pick<Project, "id" | "title" | "venue" | "deadline" | "mainFile">) =>
+      api.updateProject(p),
+    onSuccess: (p) => {
+      qc.setQueryData<Project>(keys.project(p.id), p);
+      qc.invalidateQueries({ queryKey: keys.projects });
+      qc.invalidateQueries({ queryKey: keys.trackerCards });
+    },
+  });
+}
+
+function useInvalidateRounds(projectId: number) {
+  const qc = useQueryClient();
+  return () =>
+    Promise.all([
+      qc.invalidateQueries({ queryKey: keys.reviewRounds(projectId) }),
+      qc.invalidateQueries({ queryKey: keys.trackerCards }),
+    ]);
+}
+
+export function useCreateReviewRound(projectId: number) {
+  const invalidate = useInvalidateRounds(projectId);
+  return useMutation({
+    mutationFn: (v: { receivedAt?: string | null; dueAt?: string | null } = {}) =>
+      api.createReviewRound(projectId, v.receivedAt ?? null, v.dueAt ?? null),
+    onSuccess: invalidate,
+  });
+}
+
+export function useUpdateReviewRound(projectId: number) {
+  const qc = useQueryClient();
+  const invalidate = useInvalidateRounds(projectId);
+  return useMutation({
+    mutationFn: (r: Pick<ReviewRound, "id" | "receivedAt" | "dueAt" | "decision">) =>
+      api.updateReviewRound(r.id, r.receivedAt, r.dueAt, r.decision),
+    onSuccess: (r) => {
+      qc.setQueryData<ReviewRound[]>(keys.reviewRounds(projectId), (old) =>
+        old?.map((x) => (x.id === r.id ? r : x)),
+      );
+      return invalidate();
+    },
+  });
+}
+
+export function useDeleteReviewRound(projectId: number) {
+  const qc = useQueryClient();
+  const invalidate = useInvalidateRounds(projectId);
+  return useMutation({
+    mutationFn: (id: number) => api.deleteReviewRound(id),
+    onSuccess: (_v, id) => {
+      qc.removeQueries({ queryKey: keys.reviewComments(id) });
+      return invalidate();
+    },
+  });
+}
+
+function useInvalidateComments(projectId: number, roundId: number) {
+  const qc = useQueryClient();
+  const rounds = useInvalidateRounds(projectId);
+  return () =>
+    Promise.all([qc.invalidateQueries({ queryKey: keys.reviewComments(roundId) }), rounds()]);
+}
+
+export function useAddReviewComments(projectId: number, roundId: number) {
+  const invalidate = useInvalidateComments(projectId, roundId);
+  return useMutation({
+    mutationFn: (drafts: CommentDraft[]) => api.addReviewComments(roundId, drafts),
+    onSuccess: invalidate,
+  });
+}
+
+/** Optimistic: status pills and autosaved responses never flicker. */
+export function useUpdateReviewComment(projectId: number, roundId: number) {
+  const qc = useQueryClient();
+  const key = keys.reviewComments(roundId);
+  const rounds = useInvalidateRounds(projectId);
+  return useMutation({
+    mutationFn: (u: ReviewCommentUpdate) => api.updateReviewComment(u),
+    onMutate: async (u) => {
+      await qc.cancelQueries({ queryKey: key });
+      const prev = qc.getQueryData<ReviewComment[]>(key);
+      qc.setQueryData<ReviewComment[]>(key, (old) => old?.map((c) => (c.id === u.id ? { ...c, ...u } : c)));
+      return { prev };
+    },
+    onError: (_e, _u, ctx) => ctx?.prev && qc.setQueryData(key, ctx.prev),
+    onSuccess: () => rounds(),
+  });
+}
+
+export function useDeleteReviewComment(projectId: number, roundId: number) {
+  const qc = useQueryClient();
+  const key = keys.reviewComments(roundId);
+  const invalidate = useInvalidateComments(projectId, roundId);
+  return useMutation({
+    mutationFn: (id: number) => api.deleteReviewComment(id),
+    onMutate: async (id) => {
+      await qc.cancelQueries({ queryKey: key });
+      const prev = qc.getQueryData<ReviewComment[]>(key);
+      qc.setQueryData<ReviewComment[]>(key, (old) => old?.filter((c) => c.id !== id));
+      return { prev };
+    },
+    onError: (_e, _id, ctx) => ctx?.prev && qc.setQueryData(key, ctx.prev),
+    onSettled: invalidate,
+  });
+}
+
+export function useReorderReviewComments(roundId: number) {
+  const qc = useQueryClient();
+  const key = keys.reviewComments(roundId);
+  return useMutation({
+    mutationFn: (ids: number[]) => api.reorderReviewComments(roundId, ids),
+    onMutate: async (ids) => {
+      await qc.cancelQueries({ queryKey: key });
+      const prev = qc.getQueryData<ReviewComment[]>(key);
+      if (prev) {
+        const byId = new Map(prev.map((c) => [c.id, c]));
+        qc.setQueryData<ReviewComment[]>(
+          key,
+          ids.flatMap((id, i) => {
+            const c = byId.get(id);
+            return c ? [{ ...c, position: i }] : [];
+          }),
+        );
+      }
+      return { prev };
+    },
+    onError: (_e, _ids, ctx) => ctx?.prev && qc.setQueryData(key, ctx.prev),
+    onSettled: () => qc.invalidateQueries({ queryKey: key }),
+  });
+}
+
+export function useSnapshotNow(projectId: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (message: string) => api.snapshotProject(projectId, message),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.snapshots(projectId) }),
+  });
+}
+
+export function useRestoreSnapshot(projectId: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.restoreSnapshot(projectId, id),
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: keys.snapshots(projectId) }),
+        qc.invalidateQueries({ queryKey: keys.projectFiles(projectId) }),
+        qc.invalidateQueries({ queryKey: ["snapshotDiff", projectId] }),
+      ]),
+  });
 }
