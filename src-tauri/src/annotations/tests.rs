@@ -632,3 +632,31 @@ fn markdown_export_unknown_item_is_not_found() {
     let e = lib.export_annotations_markdown(5555).unwrap_err();
     assert!(matches!(e, AppError::NotFound(_)), "{e:?}");
 }
+
+// ---------- V3 trigger: reading position doesn't touch the FTS row ----------
+
+#[test]
+fn set_last_page_keeps_item_searchable_without_duplicate_fts_rows() {
+    let lib = lib();
+    let item = new_item(&lib);
+    let fts_rows = "SELECT count(*) FROM search_fts WHERE kind = 'item' AND ref_id = ?1";
+    assert_eq!(count(&lib, fts_rows, item), 1);
+    for p in [3, 9, 0] {
+        lib.set_last_page(item, p).unwrap();
+    }
+    assert_eq!(count(&lib, fts_rows, item), 1);
+    assert_eq!(search(&lib, "quantum"), vec![item]);
+
+    // A searchable column still re-indexes.
+    let mut edit = item_input();
+    edit.title = "Thermal Engines".into();
+    lib.update_item(item, edit).unwrap();
+    assert_eq!(count(&lib, fts_rows, item), 1);
+    assert!(search(&lib, "quantum").is_empty());
+    assert_eq!(search(&lib, "thermal"), vec![item]);
+    // update_item must not reset the reading position.
+    assert_eq!(lib.get_item(item).unwrap().last_page, 1);
+    lib.set_last_page(item, 5).unwrap();
+    lib.update_item(item, item_input()).unwrap();
+    assert_eq!(lib.get_item(item).unwrap().last_page, 5);
+}
