@@ -218,12 +218,34 @@ describe(".github/workflows/release.yml", () => {
     expect(text).not.toMatch(/unknown-linux|appimage|\.deb\b/i);
   });
 
-  it("uses tauri-action with the updater signing key and updater JSON", () => {
+  it("uses tauri-action with the updater signing key, uploading to the draft release", () => {
     expect(text).toMatch(/uses:\s*tauri-apps\/tauri-action@/);
     expect(text).toMatch(/\$\{\{\s*secrets\.TAURI_SIGNING_PRIVATE_KEY\s*\}\}/);
     expect(text).toMatch(/\$\{\{\s*secrets\.TAURI_SIGNING_PRIVATE_KEY_PASSWORD\s*\}\}/);
-    expect(text).toMatch(/includeUpdaterJson:\s*true/);
     expect(text).toMatch(/releaseId:/);
+  });
+
+  it("does not let parallel tauri-action jobs write latest.json (race)", () => {
+    const step = stepContaining(lines, /uses:\s*tauri-apps\/tauri-action@/).join("\n");
+    expect(step).toMatch(/^\s*includeUpdaterJson:\s*false\s*(#.*)?$/m);
+    expect(text).not.toMatch(/includeUpdaterJson:\s*true/);
+  });
+
+  it("builds latest.json in the publish job from the signed assets of all three platforms", () => {
+    const publish = blockUnder(lines, /^ {2}publish:\s*$/).join("\n");
+    expect(publish).not.toBe("");
+    expect(publish).toContain("latest.json");
+    for (const key of ["darwin-aarch64", "darwin-x86_64", "windows-x86_64"]) {
+      expect(publish).toContain(key);
+    }
+    expect(publish).toContain(".sig");
+  });
+
+  it("only creates releases from main or master", () => {
+    const job = blockUnder(lines, /^ {2}create-release:\s*$/);
+    const jobIf = job.find((l) => /^ {4}if:/.test(l)) ?? "";
+    expect(jobIf).toMatch(/github\.ref\s*==\s*['"]refs\/heads\/main['"]/);
+    expect(jobIf).toMatch(/github\.ref\s*==\s*['"]refs\/heads\/master['"]/);
   });
 
   it("sets the version and updater endpoint, and fetches Tectonic, before building", () => {
