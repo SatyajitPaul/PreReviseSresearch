@@ -141,11 +141,22 @@ pub async fn compile_project(
     state: State<'_, AppState>,
     id: i64,
     quick: Option<bool>,
+    main_file: Option<String>,
 ) -> AppResult<CompileResponse> {
     let (root, main_file, sync) = state.with_lib(|l| {
         let p = l.get_project(id)?;
+        let root = l.project_dir(&p);
+        // An explicit main file (e.g. reviews/round-1/response.tex) overrides the
+        // project's for this compile only.
+        let main_file = match main_file.map(|m| m.trim().replace('\\', "/")).filter(|m| !m.is_empty()) {
+            Some(m) => {
+                safe_join(&root, &m)?;
+                m
+            }
+            None => p.main_file,
+        };
         let sync = l.sync_project_bibliography(id)?;
-        Ok((l.project_dir(&p), p.main_file, sync))
+        Ok((root, main_file, sync))
     })?;
     let quick = quick.unwrap_or(false);
 

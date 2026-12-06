@@ -7,6 +7,8 @@ mod projects;
 mod settings;
 mod annotations;
 mod annotation_commands;
+mod tracker;
+mod tracker_commands;
 
 use commands::AppState;
 use std::path::PathBuf;
@@ -93,6 +95,25 @@ pub fn run() {
             annotation_commands::save_item_note,
             annotation_commands::set_last_page,
             annotation_commands::export_annotations_markdown,
+            tracker_commands::list_tracker_cards,
+            tracker_commands::set_project_stage,
+            tracker_commands::list_stage_history,
+            tracker_commands::list_review_rounds,
+            tracker_commands::create_review_round,
+            tracker_commands::update_review_round,
+            tracker_commands::delete_review_round,
+            tracker_commands::list_review_comments,
+            tracker_commands::split_review_text,
+            tracker_commands::add_review_comments,
+            tracker_commands::update_review_comment,
+            tracker_commands::delete_review_comment,
+            tracker_commands::reorder_review_comments,
+            tracker_commands::generate_response_letter,
+            tracker_commands::upcoming_deadlines,
+            tracker_commands::snapshot_project,
+            tracker_commands::list_snapshots,
+            tracker_commands::diff_snapshots,
+            tracker_commands::restore_snapshot,
         ])
         .build(tauri::generate_context!())
         .expect("error while building PreReviseResearch");

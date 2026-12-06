@@ -18,6 +18,8 @@ pub enum AppError {
     Http(#[from] reqwest::Error),
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("Snapshot error: {}", .0.message())]
+    Git(#[from] git2::Error),
 }
 
 impl AppError {
