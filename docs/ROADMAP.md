@@ -2,7 +2,7 @@
 
 **Start here in a new chat.** This file holds the source of truth for what is built, what is left, and how to continue. Read `CLAUDE.md` first for commands, environment workarounds and the **team workflow**: lead (main session) plus the `backend-dev`, `frontend-dev` and `test-engineer` agents working in parallel git worktrees. Every feature-sized task must use that workflow.
 
-Last updated: 2026-12-06, at `main` = `822fe73`.
+Last updated: 2026-12-06.
 
 ---
 
@@ -130,3 +130,4 @@ Tests at `822fe73`: **75 Rust** (`cargo test`, 1 ignored manual test), **170 Vit
 - The user's library is at `~/MyMac/Study/Paper1Final` (schema v3). It has one project, `paper1`, an Overleaf paper with `Reference.bib`.
 - The updater private key is at `~/.tauri/prereviseresearch.key`. **Never print or commit it.** The public key is in `src-tauri/tauri.conf.json`.
 - Every push to `main` creates a public release that installed apps update to. Push deliberately.
+- The app identifier is `com.prerevise.research` (set before the first release). **Never change it again.** Installed apps are tied to it, so changing it would break their auto-update.

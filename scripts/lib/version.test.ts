@@ -55,7 +55,7 @@ const TAURI_CONF = `{
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "PreReviseResearch",
   "version": "0.1.0",
-  "identifier": "com.prereviseresearch.app",
+  "identifier": "com.prerevise.research",
   "build": {
     "beforeDevCommand": "pnpm fetch:tectonic && pnpm dev",
     "devUrl": "http://localhost:1420",
