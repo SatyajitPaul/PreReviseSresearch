@@ -32,3 +32,4 @@ src-tauri/binaries/tectonic-*
 .claude/worktrees/
 .claude/settings.local.json
 src-tauri/target-agents
+*.tsbuildinfo
