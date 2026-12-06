@@ -1,18 +1,75 @@
-//! Project snapshots: one git repository per project directory (via libgit2, so no
-//! git install is needed). The user's git identity and config are never used for commits.
+//! Project snapshots via libgit2 (no git install needed).
+//!
+//! Each project gets a **private** git dir at `<project>/.prr-snapshots/` with the
+//! project folder as its working tree. A user's own `<project>/.git` (e.g. an Overleaf
+//! clone), their branch, index and `.gitignore` are never used or modified. Our ignore
+//! rules live in the private repo's `info/exclude`. Commits always use a fixed identity.
+//!
+//! All git work on a project is serialized by a per-directory process lock, and lock
+//! files left behind by a crash are cleared before writing.
 
 use crate::error::{AppError, AppResult};
 use git2::{
     build::CheckoutBuilder, Delta, DiffFindOptions, DiffOptions, ErrorCode, IndexAddOption, Oid,
     Repository, RepositoryInitOptions, Signature, Sort, StatusOptions,
 };
+use once_cell::sync::Lazy;
 use serde::Serialize;
+use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 pub const MAX_SNAPSHOTS: usize = 200;
+/// Private git dir, relative to the project folder.
+pub const SNAPSHOT_DIR: &str = ".prr-snapshots";
 const AUTHOR_NAME: &str = "PreReviseResearch";
 const AUTHOR_EMAIL: &str = "snapshots@prerevise.local";
+const BRANCH: &str = "main";
+/// Written to `<gitdir>/info/exclude`.
+pub const EXCLUDE_RULES: &str =
+    "# Managed by PreReviseResearch\nbuild/\n.prr-snapshots/\n.git/\n.git\n.DS_Store\n*.synctex.gz\n*.prr-tmp\n";
+/// A git lock file older than this is left over from a crash (we hold our own process lock).
+const STALE_LOCK_AGE: Duration = Duration::from_secs(120);
+
+static LOCKS: Lazy<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = Lazy::new(Default::default);
+
+/// Per-project-dir lock serializing all snapshot work in this process.
+fn project_lock(dir: &Path) -> Arc<Mutex<()>> {
+    let key = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    let mut map = LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+    map.entry(key).or_default().clone()
+}
+
+fn hold(lock: &Mutex<()>) -> MutexGuard<'_, ()> {
+    // A panic while holding the lock leaves nothing half-done in memory; carry on.
+    lock.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Remove `index.lock`, `HEAD.lock` and `refs/heads/*.lock` older than [`STALE_LOCK_AGE`].
+fn clear_stale_locks(gitdir: &Path) {
+    let mut candidates = vec![gitdir.join("index.lock"), gitdir.join("HEAD.lock")];
+    if let Ok(entries) = fs::read_dir(gitdir.join("refs").join("heads")) {
+        candidates.extend(
+            entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|x| x == "lock")),
+        );
+    }
+    for p in candidates {
+        let stale = p
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age > STALE_LOCK_AGE);
+        if stale {
+            let _ = fs::remove_file(&p);
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -63,45 +120,45 @@ fn to_snapshot(c: &git2::Commit) -> Snapshot {
     }
 }
 
-/// Open the repository that lives exactly at `dir` (never a parent's).
-fn open(dir: &Path) -> AppResult<Option<Repository>> {
-    if !dir.join(".git").exists() {
+fn gitdir(dir: &Path) -> PathBuf {
+    dir.join(SNAPSHOT_DIR)
+}
+
+/// Open the private snapshot repo of a project, with the project folder as working
+/// tree. The repo is stored bare, so no absolute path is written anywhere (sync-safe);
+/// the working tree is attached in memory on every open.
+pub fn open_repo(dir: &Path) -> AppResult<Option<Repository>> {
+    let gd = gitdir(dir);
+    if !gd.join("HEAD").is_file() {
         return Ok(None);
     }
-    Ok(Some(Repository::open(dir)?))
+    let repo = Repository::open_bare(&gd)?;
+    repo.set_workdir(dir, false)?;
+    Ok(Some(repo))
 }
 
 fn open_or_init(dir: &Path) -> AppResult<Repository> {
     if !dir.is_dir() {
         return Err(AppError::msg("The project folder is missing"));
     }
-    if let Some(r) = open(dir)? {
-        return Ok(r);
+    if open_repo(dir)?.is_none() {
+        let mut opts = RepositoryInitOptions::new();
+        opts.bare(true).initial_head(BRANCH).no_reinit(true);
+        Repository::init_opts(gitdir(dir), &opts)?;
     }
-    let mut opts = RepositoryInitOptions::new();
-    opts.initial_head("main").no_reinit(true);
-    Ok(Repository::init_opts(dir, &opts)?)
+    ensure_exclude(dir)?;
+    open_repo(dir)?.ok_or_else(|| AppError::msg("Could not create the snapshot store"))
 }
 
 fn require_repo(dir: &Path) -> AppResult<Repository> {
-    open(dir)?.ok_or_else(|| AppError::msg("This project has no snapshots yet"))
+    open_repo(dir)?.ok_or_else(|| AppError::msg("This project has no snapshots yet"))
 }
 
-/// Make sure build output is never snapshotted.
-fn ensure_gitignore(dir: &Path) -> AppResult<()> {
-    let path = dir.join(".gitignore");
-    let existing = fs::read_to_string(&path).unwrap_or_default();
-    let has = existing
-        .lines()
-        .map(str::trim)
-        .any(|l| matches!(l, "build/" | "build" | "/build/" | "/build"));
-    if !has {
-        let mut s = existing;
-        if !s.is_empty() && !s.ends_with('\n') {
-            s.push('\n');
-        }
-        s.push_str("build/\n");
-        super::letter::write_atomic(&path, &s)?;
+/// Our ignore rules, kept in the private repo so the user's `.gitignore` is untouched.
+fn ensure_exclude(dir: &Path) -> AppResult<()> {
+    let path = gitdir(dir).join("info").join("exclude");
+    if fs::read_to_string(&path).ok().as_deref() != Some(EXCLUDE_RULES) {
+        super::letter::write_atomic(&path, EXCLUDE_RULES)?;
     }
     Ok(())
 }
@@ -127,11 +184,17 @@ fn commit_tree(repo: &Repository, tree_id: Oid, message: &str) -> AppResult<Snap
     Ok(to_snapshot(&repo.find_commit(id)?))
 }
 
-/// Commit the whole project (respecting .gitignore, including deletions). Commits
-/// even when nothing changed, so the snapshot marks the moment.
+/// Commit the whole project (respecting our excludes and the user's .gitignore,
+/// including deletions). Commits even when nothing changed, so the snapshot marks the moment.
 pub fn snapshot(dir: &Path, message: &str) -> AppResult<Snapshot> {
+    let lock = project_lock(dir);
+    let _guard = hold(&lock);
+    snapshot_unlocked(dir, message)
+}
+
+fn snapshot_unlocked(dir: &Path, message: &str) -> AppResult<Snapshot> {
     let repo = open_or_init(dir)?;
-    ensure_gitignore(dir)?;
+    clear_stale_locks(&gitdir(dir));
     let mut index = repo.index()?;
     index.add_all(["*"].iter(), IndexAddOption::DEFAULT, None)?;
     index.update_all(["*"].iter(), None)?;
@@ -143,7 +206,9 @@ pub fn snapshot(dir: &Path, message: &str) -> AppResult<Snapshot> {
 
 /// Newest first, at most [`MAX_SNAPSHOTS`]. Empty when the project has no repository.
 pub fn list_snapshots(dir: &Path) -> AppResult<Vec<Snapshot>> {
-    let Some(repo) = open(dir)? else { return Ok(vec![]) };
+    let lock = project_lock(dir);
+    let _guard = hold(&lock);
+    let Some(repo) = open_repo(dir)? else { return Ok(vec![]) };
     if head_commit(&repo)?.is_none() {
         return Ok(vec![]);
     }
@@ -171,7 +236,12 @@ fn text(bytes: &[u8]) -> String {
 /// Changed files between snapshot `from` and snapshot `to` (or the current files
 /// when `to` is `None`), with 3 lines of context, sorted by path.
 pub fn diff_snapshots(dir: &Path, from: &str, to: Option<&str>) -> AppResult<Vec<FileDiff>> {
+    let lock = project_lock(dir);
+    let _guard = hold(&lock);
     let repo = require_repo(dir)?;
+    if to.is_none() {
+        ensure_exclude(dir)?;
+    }
     let old_tree = find_commit(&repo, from)?.tree()?;
     let mut opts = DiffOptions::new();
     opts.context_lines(3);
@@ -255,14 +325,18 @@ fn has_changes(repo: &Repository) -> AppResult<bool> {
 
 /// Bring the working files back to snapshot `id`. Unsaved differences are kept in a
 /// "Before restoring …" snapshot first. History stays linear: the restore is a new
-/// commit on the current branch.
+/// commit on the current branch. Excluded paths (`.git/`, `.prr-snapshots/`, `build/`,
+/// and anything the user's `.gitignore` ignores) are never touched.
 pub fn restore_snapshot(dir: &Path, id: &str) -> AppResult<Snapshot> {
+    let lock = project_lock(dir);
+    let _guard = hold(&lock);
     let repo = require_repo(dir)?;
     let target = find_commit(&repo, id)?;
     let short_id = short(target.id());
-    ensure_gitignore(dir)?;
+    ensure_exclude(dir)?;
+    clear_stale_locks(&gitdir(dir));
     if has_changes(&repo)? {
-        snapshot(dir, &format!("Before restoring {short_id}"))?;
+        snapshot_unlocked(dir, &format!("Before restoring {short_id}"))?;
     }
     let tree = target.tree()?;
     let mut co = CheckoutBuilder::new();
@@ -278,6 +352,10 @@ pub fn restore_snapshot(dir: &Path, id: &str) -> AppResult<Snapshot> {
 mod unit_tests {
     use super::*;
 
+    fn repo(dir: &Path) -> Repository {
+        open_repo(dir).unwrap().expect("snapshot repo")
+    }
+
     #[test]
     fn snapshot_diff_restore_round_trip() {
         let tmp = tempfile::tempdir().unwrap();
@@ -288,12 +366,15 @@ mod unit_tests {
         fs::write(dir.join("build/main.pdf"), "pdf").unwrap();
         let s1 = snapshot(dir, "first").unwrap();
         assert_eq!(s1.short_id.len(), 7);
-        assert!(fs::read_to_string(dir.join(".gitignore")).unwrap().contains("build/"));
+        assert!(!dir.join(".gitignore").exists(), "user .gitignore must not be created");
+        assert!(!dir.join(".git").exists());
+        assert_eq!(fs::read_to_string(dir.join(".prr-snapshots/info/exclude")).unwrap(), EXCLUDE_RULES);
 
         // Empty commit allowed.
         let s2 = snapshot(dir, "again").unwrap();
         assert_ne!(s1.id, s2.id);
         assert!(diff_snapshots(dir, &s1.id, Some(&s2.id)).unwrap().is_empty());
+        assert!(diff_snapshots(dir, &s2.id, None).unwrap().is_empty(), "build/ and .prr-snapshots/ ignored");
 
         fs::write(dir.join("main.tex"), "a\nB\nc\n").unwrap();
         fs::write(dir.join("new.tex"), "new\n").unwrap();
@@ -325,8 +406,110 @@ mod unit_tests {
         let back = diff_snapshots(dir, &list[0].id, Some(&list[1].id)).unwrap();
         assert_eq!(back.len(), 2);
         // Nothing changed after restore -> no extra backup next time.
-        let repo = Repository::open(dir).unwrap();
+        let repo = repo(dir);
         assert!(!has_changes(&repo).unwrap());
         assert!(repo.head().unwrap().is_branch());
+        assert_eq!(repo.head().unwrap().shorthand(), Some("main"));
+    }
+
+    fn index_entries(r: &Repository) -> Vec<(Vec<u8>, Oid)> {
+        r.index().unwrap().iter().map(|e| (e.path, e.id)).collect()
+    }
+
+    #[test]
+    fn user_git_repo_is_never_touched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        // The user's own repo (e.g. an Overleaf clone): a commit, a staged file, an untracked file.
+        let user = Repository::init(dir).unwrap();
+        fs::write(dir.join("main.tex"), "v1\n").unwrap();
+        let sig = Signature::now("Student", "student@example.com").unwrap();
+        let mut idx = user.index().unwrap();
+        idx.add_path(Path::new("main.tex")).unwrap();
+        idx.write().unwrap();
+        let tree = user.find_tree(idx.write_tree().unwrap()).unwrap();
+        user.commit(Some("HEAD"), &sig, &sig, "user commit", &tree, &[]).unwrap();
+        fs::write(dir.join("staged.tex"), "staged\n").unwrap();
+        idx.add_path(Path::new("staged.tex")).unwrap();
+        idx.write().unwrap();
+        fs::write(dir.join("untracked.tex"), "mine\n").unwrap();
+        let head_before = user.head().unwrap().target().unwrap();
+        let branch_before = user.head().unwrap().name().unwrap().to_string();
+        let index_before = index_entries(&user);
+        let config_before = fs::read(dir.join(".git/config")).unwrap();
+
+        let s1 = snapshot(dir, "one").unwrap();
+        let snap_repo = repo(dir);
+        let snap_tree = snap_repo.find_commit(Oid::from_str(&s1.id).unwrap()).unwrap().tree().unwrap();
+        assert!(snap_tree.get_path(Path::new("untracked.tex")).is_ok());
+        assert!(snap_tree.get_path(Path::new(".git")).is_err(), "user's .git must not be snapshotted");
+        assert!(snap_tree.get_path(Path::new(".prr-snapshots")).is_err());
+        fs::write(dir.join("main.tex"), "v2\n").unwrap();
+        fs::write(dir.join("later.tex"), "later\n").unwrap();
+        snapshot(dir, "two").unwrap();
+        restore_snapshot(dir, &s1.id).unwrap();
+
+        assert_eq!(fs::read_to_string(dir.join("main.tex")).unwrap(), "v1\n");
+        assert!(!dir.join("later.tex").exists());
+        assert_eq!(fs::read_to_string(dir.join("untracked.tex")).unwrap(), "mine\n");
+        assert!(!dir.join(".gitignore").exists());
+
+        let user = Repository::open(dir).unwrap();
+        assert_eq!(user.head().unwrap().target().unwrap(), head_before);
+        assert_eq!(user.head().unwrap().name().unwrap(), branch_before);
+        assert_eq!(index_entries(&user), index_before);
+        assert_eq!(fs::read(dir.join(".git/config")).unwrap(), config_before);
+        let mut opts = StatusOptions::new();
+        opts.include_untracked(true);
+        let untracked: Vec<String> = user
+            .statuses(Some(&mut opts))
+            .unwrap()
+            .iter()
+            .filter(|e| e.status().is_wt_new())
+            .filter_map(|e| e.path().map(String::from))
+            .collect();
+        assert!(untracked.contains(&"untracked.tex".to_string()), "{untracked:?}");
+    }
+
+    #[test]
+    fn concurrent_snapshots_all_succeed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
+        fs::write(dir.join("main.tex"), "x\n").unwrap();
+        let handles: Vec<_> = (0..8)
+            .map(|i| {
+                let dir = dir.clone();
+                std::thread::spawn(move || {
+                    fs::write(dir.join(format!("f{i}.tex")), format!("{i}\n")).unwrap();
+                    snapshot(&dir, &format!("t{i}")).map(|_| ())
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap().unwrap();
+        }
+        assert_eq!(list_snapshots(&dir).unwrap().len(), 8);
+    }
+
+    #[test]
+    fn stale_index_lock_is_recovered() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        fs::write(dir.join("main.tex"), "x\n").unwrap();
+        snapshot(dir, "one").unwrap();
+        let lock = dir.join(".prr-snapshots/index.lock");
+        let old = std::time::SystemTime::now() - Duration::from_secs(600);
+        for p in [lock.clone(), dir.join(".prr-snapshots/refs/heads/main.lock")] {
+            fs::File::create(&p).unwrap().set_modified(old).unwrap();
+        }
+        fs::write(dir.join("main.tex"), "y\n").unwrap();
+        snapshot(dir, "two").unwrap();
+        assert!(!lock.exists());
+        assert_eq!(list_snapshots(dir).unwrap().len(), 2);
+
+        // A fresh lock might belong to a live git process: it is left alone.
+        fs::File::create(&lock).unwrap();
+        clear_stale_locks(&dir.join(".prr-snapshots"));
+        assert!(lock.exists());
     }
 }

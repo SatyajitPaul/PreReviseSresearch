@@ -138,8 +138,9 @@ pub async fn snapshot_project(
 }
 
 #[tauri::command]
-pub fn list_snapshots(state: State<AppState>, project_id: i64) -> AppResult<Vec<Snapshot>> {
-    state.with_lib(|l| l.list_snapshots(project_id))
+pub async fn list_snapshots(state: State<'_, AppState>, project_id: i64) -> AppResult<Vec<Snapshot>> {
+    let dir = state.with_lib(|l| l.project_dir_by_id(project_id))?;
+    blocking(move || snapshots::list_snapshots(&dir)).await
 }
 
 #[tauri::command]

@@ -526,6 +526,7 @@ impl Library {
         snapshots::snapshot(&self.project_dir_by_id(project_id)?, message)
     }
 
+    #[allow(dead_code)] // the IPC command lists without holding the library lock
     pub fn list_snapshots(&self, project_id: i64) -> AppResult<Vec<snapshots::Snapshot>> {
         snapshots::list_snapshots(&self.project_dir_by_id(project_id)?)
     }

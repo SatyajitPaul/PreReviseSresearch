@@ -208,7 +208,7 @@ fn stage_change_makes_an_automatic_snapshot() {
     assert_eq!(snaps[0].message.trim_end(), "Stage: Under review\n\nEditor assigned");
 
     // The snapshot holds the project files.
-    let repo = git2::Repository::open(&dir).unwrap();
+    let repo = super::snapshots::open_repo(&dir).unwrap().expect("snapshot repo");
     let tree = repo.head().unwrap().peel_to_commit().unwrap().tree().unwrap();
     assert!(tree.get_path(Path::new("main.tex")).is_ok());
 }
@@ -240,8 +240,8 @@ fn every_stage_has_its_contract_label() {
 fn snapshot_failure_does_not_fail_the_stage_change() {
     let (_t, lib) = setup();
     let p = project(&lib, "Broken Repo");
-    // A `.git` *file* with garbage makes both open and init fail.
-    fs::write(pdir(&lib, &p).join(".git"), "this is not a gitdir").unwrap();
+    // A *file* where the private snapshot gitdir should be makes both open and init fail.
+    fs::write(pdir(&lib, &p).join(".prr-snapshots"), "this is not a gitdir").unwrap();
     let updated = lib.set_project_stage(p.id, "submitted", "").unwrap();
     assert_eq!(updated.stage, "submitted");
     assert_eq!(lib.list_stage_history(p.id).unwrap().len(), 2);
@@ -1284,15 +1284,17 @@ fn snapshot_creates_repo_ignores_build_and_allows_empty_commits() {
     let at = chrono::DateTime::parse_from_rfc3339(&s1.at).expect("RFC 3339");
     assert_eq!(at.offset().local_minus_utc(), 0, "UTC");
 
-    // .gitignore created with build/, and build/ isn't in the commit.
-    assert!(read(dir, ".gitignore").lines().any(|l| l.trim() == "build/"));
-    let repo = git2::Repository::open(dir).unwrap();
+    // Private gitdir with build/ in info/exclude; no user .gitignore or .git is created.
+    assert!(read(dir, ".prr-snapshots/info/exclude").lines().any(|l| l.trim() == "build/"));
+    assert!(!dir.join(".gitignore").exists());
+    assert!(!dir.join(".git").exists());
+    let repo = super::snapshots::open_repo(dir).unwrap().expect("snapshot repo");
     let head = repo.head().unwrap();
     assert!(head.is_branch(), "HEAD on a branch");
     let commit = head.peel_to_commit().unwrap();
     let tree = commit.tree().unwrap();
     assert!(tree.get_path(Path::new("main.tex")).is_ok());
-    assert!(tree.get_path(Path::new(".gitignore")).is_ok());
+    assert!(tree.get_path(Path::new(".prr-snapshots")).is_err(), "private gitdir must be excluded");
     assert!(tree.get_path(Path::new("build/main.pdf")).is_err(), "build/ must be ignored");
 
     // Fixed identity, never the user's git config.
@@ -1313,22 +1315,22 @@ fn snapshot_creates_repo_ignores_build_and_allows_empty_commits() {
 }
 
 #[test]
-fn snapshot_appends_build_to_existing_gitignore_once() {
+fn snapshot_leaves_user_gitignore_untouched_but_honours_it() {
     let t = tempfile::tempdir().unwrap();
     let dir = t.path();
     write(dir, ".gitignore", b"*.aux"); // no trailing newline
     write(dir, "main.tex", b"x\n");
+    write(dir, "main.aux", b"aux\n");
+    write(dir, "build/main.pdf", b"pdf");
     snapshot(dir, "one").unwrap();
     snapshot(dir, "two").unwrap();
-    let gi = read(dir, ".gitignore");
-    let lines: Vec<&str> = gi.lines().map(str::trim).collect();
-    assert!(lines.contains(&"*.aux"), "{gi:?}");
-    assert_eq!(lines.iter().filter(|l| **l == "build/").count(), 1, "{gi:?}");
+    assert_eq!(read(dir, ".gitignore"), "*.aux", "user .gitignore must be byte-for-byte unchanged");
 
-    let t2 = tempfile::tempdir().unwrap();
-    write(t2.path(), ".gitignore", b"build/\n");
-    snapshot(t2.path(), "x").unwrap();
-    assert_eq!(read(t2.path(), ".gitignore").lines().filter(|l| l.trim() == "build/").count(), 1);
+    let repo = super::snapshots::open_repo(dir).unwrap().expect("snapshot repo");
+    let tree = repo.head().unwrap().peel_to_commit().unwrap().tree().unwrap();
+    assert!(tree.get_path(Path::new(".gitignore")).is_ok());
+    assert!(tree.get_path(Path::new("main.aux")).is_err(), "user's .gitignore rules apply");
+    assert!(tree.get_path(Path::new("build/main.pdf")).is_err(), "our exclude rules apply");
 }
 
 #[test]
@@ -1340,7 +1342,7 @@ fn snapshot_records_deletions() {
     snapshot(dir, "both").unwrap();
     fs::remove_file(dir.join("b.tex")).unwrap();
     snapshot(dir, "only a").unwrap();
-    let repo = git2::Repository::open(dir).unwrap();
+    let repo = super::snapshots::open_repo(dir).unwrap().expect("snapshot repo");
     let tree = repo.head().unwrap().peel_to_commit().unwrap().tree().unwrap();
     assert!(tree.get_path(Path::new("a.tex")).is_ok());
     assert!(tree.get_path(Path::new("b.tex")).is_err());
@@ -1504,7 +1506,7 @@ fn restore_removes_newer_files_after_backing_up_dirty_work() {
     assert_eq!(find(&bd, "scratch.tex").status, "added");
 
     // Linear history on a branch.
-    let repo = git2::Repository::open(dir).unwrap();
+    let repo = super::snapshots::open_repo(dir).unwrap().expect("snapshot repo");
     let head = repo.head().unwrap();
     assert!(head.is_branch(), "HEAD must stay on a branch");
     assert!(!repo.head_detached().unwrap());
@@ -1527,7 +1529,7 @@ fn restore_on_clean_tree_makes_no_backup() {
     assert_eq!(read(dir, "main.tex"), "v1\n");
     assert_eq!(messages(dir), [format!("Restored snapshot {}", s1.short_id), "v2".into(), "v1".into()]);
 
-    let repo = git2::Repository::open(dir).unwrap();
+    let repo = super::snapshots::open_repo(dir).unwrap().expect("snapshot repo");
     let commit = repo.head().unwrap().peel_to_commit().unwrap();
     assert_eq!(commit.parent_id(0).unwrap().to_string(), s2.id);
     assert_eq!(commit.id().to_string(), restored.id);
@@ -1536,7 +1538,7 @@ fn restore_on_clean_tree_makes_no_backup() {
     restore_snapshot(dir, &s2.id).unwrap();
     assert_eq!(read(dir, "main.tex"), "v2\n");
     assert_eq!(list_snapshots(dir).unwrap().len(), 4);
-    assert!(git2::Repository::open(dir).unwrap().head().unwrap().is_branch());
+    assert!(super::snapshots::open_repo(dir).unwrap().expect("snapshot repo").head().unwrap().is_branch());
 }
 
 #[test]
