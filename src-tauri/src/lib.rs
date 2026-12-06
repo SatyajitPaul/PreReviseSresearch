@@ -1,3 +1,4 @@
+mod ai_detector;
 mod commands;
 mod db;
 mod error;
@@ -17,12 +18,17 @@ use tauri::{Manager, RunEvent};
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let settings = settings::Settings::load();
-    // Re-open the last library unless another machine holds its lock.
+    // Re-open the last library unless another machine holds its lock (or a debug build
+    // points at the installed production library).
     let library = settings
         .library_path
         .as_ref()
         .map(PathBuf::from)
-        .filter(|p| db::Library::is_library(p) && db::Library::check_lock(p).is_none())
+        .filter(|p| {
+            settings::guard_not_production_library(p).is_ok()
+                && db::Library::is_library(p)
+                && db::Library::check_lock(p).is_none()
+        })
         .and_then(|p| db::Library::open(&p).ok());
 
     let state = AppState {
@@ -31,6 +37,18 @@ pub fn run() {
     };
 
     let app = tauri::Builder::default()
+        .setup(|app| {
+            if !cfg!(debug_assertions) {
+                return Ok(());
+            }
+            if let Some(win) = app.get_webview_window("main") {
+                let current = win.title().unwrap_or_else(|_| "PreReviseResearch".into());
+                if !current.contains("[DEV]") {
+                    let _ = win.set_title(&format!("{current} [DEV]"));
+                }
+            }
+            Ok(())
+        })
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
@@ -114,6 +132,29 @@ pub fn run() {
             tracker_commands::list_snapshots,
             tracker_commands::diff_snapshots,
             tracker_commands::restore_snapshot,
+            // M9: relations, offline hybrid AI detector & Research Hub
+            project_commands::list_items_usage_summary,
+            project_commands::list_item_projects,
+            project_commands::list_project_papers,
+            project_commands::link_project_item,
+            project_commands::unlink_project_item,
+            tracker_commands::analyze_project_ai,
+            tracker_commands::analyze_item_ai,
+            tracker_commands::get_project_note,
+            tracker_commands::save_project_note,
+            tracker_commands::list_brainstorm_items,
+            tracker_commands::create_brainstorm_item,
+            tracker_commands::update_brainstorm_item,
+            tracker_commands::delete_brainstorm_item,
+            tracker_commands::list_discussions,
+            tracker_commands::create_discussion,
+            tracker_commands::update_discussion,
+            tracker_commands::delete_discussion,
+            tracker_commands::list_project_tasks,
+            tracker_commands::create_project_task,
+            tracker_commands::update_project_task,
+            tracker_commands::delete_project_task,
+            tracker_commands::get_project_readiness,
         ])
         .build(tauri::generate_context!())
         .expect("error while building PreReviseResearch");

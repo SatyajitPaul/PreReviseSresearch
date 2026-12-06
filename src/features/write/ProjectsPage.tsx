@@ -4,6 +4,7 @@ import { FileText, Loader2, PenLine, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button, Dialog, EmptyState, Field, Input } from "@/components/ui";
+import { AiScoreBadge } from "@/components/AiDetectorPanel";
 import { toast } from "@/components/toast";
 import { api, errorMessage } from "@/lib/ipc";
 import { relativeDate } from "@/lib/format";
@@ -76,7 +77,17 @@ export function ProjectsPage() {
                   </span>
                   {p.venue && <span className="truncate">{p.venue}</span>}
                 </div>
-                <div className="mt-2 text-[11px] text-muted">Created {relativeDate(p.createdAt)}</div>
+                <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-muted">
+                  <span>Created {relativeDate(p.createdAt)}</span>
+                  <AiScoreBadge
+                    score={p.aiScore}
+                    compact
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      navigate(`/write/${p.id}?ai=1`);
+                    }}
+                  />
+                </div>
                 <button
                   className="absolute right-3 top-3 hidden rounded-md bg-panel/90 p-1 text-muted hover:text-danger group-hover:block"
                   onClick={(e) => {

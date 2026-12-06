@@ -1,13 +1,14 @@
 import clsx from "clsx";
-import { ArrowDown, ArrowUp, FileText, Library } from "lucide-react";
+import { ArrowDown, ArrowUp, FileText, Library, PenLine } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { AiScoreBadge } from "@/components/AiDetectorPanel";
 import { EmptyState } from "@/components/ui";
 import { toast } from "@/components/toast";
 import { api, errorMessage } from "@/lib/ipc";
 import { authorShort, relativeDate } from "@/lib/format";
 import { useRefreshLibrary } from "@/lib/queries";
-import type { Item } from "@/lib/types";
+import type { Item, ItemUsageSummary } from "@/lib/types";
 import { useLibraryUi } from "./store";
 
 type SortKey = "title" | "authors" | "year" | "venue" | "addedAt";
@@ -18,7 +19,15 @@ const STATUS_DOT: Record<Item["readStatus"], string> = {
   read: "bg-transparent",
 };
 
-export function ItemTable({ items }: { items: Item[] }) {
+export function ItemTable({
+  items,
+  usageMap,
+  projectNames,
+}: {
+  items: Item[];
+  usageMap?: Map<number, ItemUsageSummary>;
+  projectNames?: Map<number, string>;
+}) {
   const { selected, select, query } = useLibraryUi();
   const [sort, setSort] = useState<{ key: SortKey; asc: boolean }>({ key: "addedAt", asc: false });
   const anchor = useRef<number | null>(null);
@@ -141,7 +150,8 @@ export function ItemTable({ items }: { items: Item[] }) {
     </div>
   );
 
-  const cols = "grid grid-cols-[14px_minmax(0,3fr)_minmax(0,1.3fr)_52px_minmax(0,1.3fr)_20px_88px] gap-3";
+  const cols =
+    "grid grid-cols-[14px_minmax(0,2.8fr)_minmax(0,1.2fr)_50px_minmax(0,1.1fr)_96px_64px_20px_76px] gap-2.5";
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -156,12 +166,19 @@ export function ItemTable({ items }: { items: Item[] }) {
         <Th k="authors" label="Authors" />
         <Th k="year" label="Year" />
         <Th k="venue" label="Venue" />
+        <span>Used in</span>
+        <span>AI</span>
         <span />
         <Th k="addedAt" label="Added" />
       </div>
       <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto" role="listbox" aria-multiselectable>
         {sorted.map((it, i) => {
           const isSel = selected.includes(it.id);
+          const use = usageMap?.get(it.id);
+          const usedTitles = (use?.projectIds ?? [])
+            .map((pid) => projectNames?.get(pid))
+            .filter(Boolean)
+            .join(", ");
           return (
             <div
               key={it.id}
@@ -193,6 +210,37 @@ export function ItemTable({ items }: { items: Item[] }) {
               <span className="text-muted tabular-nums">{it.year ?? ""}</span>
               <span className="truncate text-muted" title={it.venue}>
                 {it.venue}
+              </span>
+              <span className="truncate">
+                {use && use.projectCount > 0 ? (
+                  <span
+                    title={usedTitles || `Used in ${use.projectCount} paper(s)`}
+                    className="inline-flex max-w-full items-center gap-1 rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent"
+                  >
+                    <PenLine size={10} className="shrink-0" />
+                    <span className="truncate">
+                      {use.projectCount === 1
+                        ? projectNames?.get(use.projectIds[0]) || "1 paper"
+                        : `${use.projectCount} papers`}
+                    </span>
+                  </span>
+                ) : (
+                  <span className="text-[11px] text-muted/40">—</span>
+                )}
+              </span>
+              <span>
+                {it.pdfPath ? (
+                  <AiScoreBadge
+                    score={it.aiScore}
+                    compact
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      navigate(`/read/${it.id}?ai=1`);
+                    }}
+                  />
+                ) : (
+                  <span className="text-[11px] text-muted/40">—</span>
+                )}
               </span>
               <span className="text-muted">
                 {it.pdfPath && <FileText size={13} aria-label="PDF attached" />}

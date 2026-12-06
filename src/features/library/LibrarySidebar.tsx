@@ -8,14 +8,22 @@ import {
   Inbox,
   Library as LibraryIcon,
   Hash,
+  PenLine,
+  Link2,
   Trash2,
   Pencil,
   CircleDot,
 } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "@/components/toast";
 import { api, errorMessage } from "@/lib/ipc";
-import { useCollections, useRefreshLibrary, useTags } from "@/lib/queries";
+import {
+  useCollections,
+  useItemsUsageSummary,
+  useProjects,
+  useRefreshLibrary,
+  useTags,
+} from "@/lib/queries";
 import { useLibraryUi, type View } from "./store";
 
 function sameView(a: View, b: View) {
@@ -26,6 +34,17 @@ export function LibrarySidebar() {
   const { view, setView, selected } = useLibraryUi();
   const { data: collections = [] } = useCollections();
   const { data: tags = [] } = useTags();
+  const { data: projects = [] } = useProjects();
+  const { data: usage = [] } = useItemsUsageSummary();
+  const usageByProject = useMemo(() => {
+    const m = new Map<number, number>();
+    for (const u of usage) {
+      for (const pid of u.projectIds) {
+        m.set(pid, (m.get(pid) ?? 0) + 1);
+      }
+    }
+    return m;
+  }, [usage]);
   const refresh = useRefreshLibrary();
   const [newName, setNewName] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ id: number; name: string } | null>(null);
@@ -120,6 +139,27 @@ export function LibrarySidebar() {
         icon={<BookOpenCheck size={14} />}
         label="Read"
       />
+
+      {projects.length > 0 && (
+        <>
+          <Heading>Used in writing</Heading>
+          <Row
+            v={{ kind: "used" }}
+            icon={<Link2 size={14} />}
+            label="Cited / linked papers"
+            count={usage.length}
+          />
+          {projects.map((p) => (
+            <Row
+              key={p.id}
+              v={{ kind: "project", id: p.id }}
+              icon={<PenLine size={13} />}
+              label={p.title}
+              count={usageByProject.get(p.id) ?? 0}
+            />
+          ))}
+        </>
+      )}
 
       <Heading
         action={

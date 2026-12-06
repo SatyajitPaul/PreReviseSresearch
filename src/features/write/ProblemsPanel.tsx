@@ -1,19 +1,41 @@
 import clsx from "clsx";
-import { AlertCircle, AlertTriangle, Info, X } from "lucide-react";
+import {
+  AlertCircle,
+  AlertTriangle,
+  BookMarked,
+  Copy,
+  CornerDownRight,
+  Info,
+  Lightbulb,
+  X,
+} from "lucide-react";
 import { useState } from "react";
+import { toast } from "@/components/toast";
+import { writeText } from "@/features/library/clipboard";
 import type { CompileResponse, Problem } from "@/lib/types";
+
+/** Extract a `\usepackage{...}` snippet if the suggestion recommends a concrete package. */
+export function extractSuggestedPackage(suggestion?: string | null): string | null {
+  if (!suggestion) return null;
+  const m = suggestion.match(/\\usepackage\{([a-zA-Z0-9_-]+)\}/);
+  return m ? m[0] : null;
+}
 
 export function ProblemsPanel({
   result,
   liveLog,
   error,
+  mainFile,
   onJump,
+  onOpenCite,
   onClose,
 }: {
   result: CompileResponse | null;
   liveLog: string[];
   error: string | null;
+  mainFile?: string;
   onJump: (p: Problem) => void;
+  onOpenCite?: () => void;
   onClose: () => void;
 }) {
   const [tab, setTab] = useState<"problems" | "log">("problems");
@@ -28,14 +50,21 @@ export function ProblemsPanel({
           <button
             key={t}
             onClick={() => setTab(t)}
-            className={clsx("capitalize", tab === t ? "font-semibold text-ink" : "text-muted hover:text-ink")}
+            className={clsx(
+              "capitalize",
+              tab === t ? "font-semibold text-ink" : "text-muted hover:text-ink",
+            )}
           >
             {t === "problems" ? `Problems (${problems.length})` : "Raw log"}
           </button>
         ))}
         {tab === "problems" && infoCount > 0 && (
           <label className="flex items-center gap-1 text-muted">
-            <input type="checkbox" checked={showInfo} onChange={(e) => setShowInfo(e.target.checked)} />
+            <input
+              type="checkbox"
+              checked={showInfo}
+              onChange={(e) => setShowInfo(e.target.checked)}
+            />
             Show {infoCount} layout notice{infoCount > 1 ? "s" : ""}
           </label>
         )}
@@ -52,34 +81,88 @@ export function ProblemsPanel({
         {tab === "problems" ? (
           problems.length === 0 ? (
             <div className="px-3 py-2 text-[12px] text-muted">
-              {result ? "No problems. Nice." : "Compile to see errors and warnings here."}
+              {result ? "No problems. Nice." : "Compile to see errors, warnings and fix suggestions here."}
             </div>
           ) : (
-            problems.map((p, i) => (
-              <button
-                key={i}
-                onClick={() => onJump(p)}
-                disabled={!p.file}
-                className="flex w-full items-start gap-2 border-b border-line/50 px-3 py-1.5 text-left text-[12px] hover:bg-sunken disabled:cursor-default"
-              >
-                <span className="mt-0.5 shrink-0">
-                  {p.severity === "error" ? (
-                    <AlertCircle size={13} className="text-danger" />
-                  ) : p.severity === "warning" ? (
-                    <AlertTriangle size={13} className="text-warn" />
-                  ) : (
-                    <Info size={13} className="text-muted" />
+            problems.map((p, i) => {
+              const targetFile = p.file ?? mainFile ?? null;
+              const pkgSnippet = extractSuggestedPackage(p.suggestion);
+              return (
+                <div
+                  key={i}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => targetFile && onJump({ ...p, file: targetFile })}
+                  onKeyDown={(e) => {
+                    if ((e.key === "Enter" || e.key === " ") && targetFile) {
+                      e.preventDefault();
+                      onJump({ ...p, file: targetFile });
+                    }
+                  }}
+                  className={clsx(
+                    "group border-b border-line/50 px-3 py-2 text-left text-[12px] transition",
+                    targetFile ? "cursor-pointer hover:bg-sunken/70" : "cursor-default",
                   )}
-                </span>
-                <span className="flex-1 select-text">{p.message}</span>
-                {p.file && (
-                  <span className="shrink-0 font-mono text-[11px] text-muted">
-                    {p.file}
-                    {p.line ? `:${p.line}` : ""}
-                  </span>
-                )}
-              </button>
-            ))
+                >
+                  <div className="flex items-start gap-2">
+                    <span className="mt-0.5 shrink-0">
+                      {p.severity === "error" ? (
+                        <AlertCircle size={13} className="text-danger" />
+                      ) : p.severity === "warning" ? (
+                        <AlertTriangle size={13} className="text-warn" />
+                      ) : (
+                        <Info size={13} className="text-muted" />
+                      )}
+                    </span>
+                    <span className="flex-1 select-text font-medium text-ink">{p.message}</span>
+                    {targetFile && (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded bg-sunken px-1.5 py-0.5 font-mono text-[11px] text-muted group-hover:text-accent">
+                        <CornerDownRight size={10} />
+                        {targetFile}
+                        {p.line ? `:${p.line}` : ""}
+                      </span>
+                    )}
+                  </div>
+
+                  {p.suggestion && (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2 pl-5 text-[11px] text-muted">
+                      <span className="inline-flex items-start gap-1.5">
+                        <Lightbulb size={12} className="mt-0.5 shrink-0 text-accent" />
+                        <span>{p.suggestion}</span>
+                      </span>
+                      <div className="ml-auto flex items-center gap-1.5">
+                        {pkgSnippet && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void writeText(pkgSnippet).then(() =>
+                                toast.success(`Copied ${pkgSnippet}`),
+                              );
+                            }}
+                            className="inline-flex items-center gap-1 rounded border border-line bg-panel px-1.5 py-0.5 font-mono text-[10px] text-ink hover:border-accent"
+                          >
+                            <Copy size={10} /> Copy {pkgSnippet}
+                          </button>
+                        )}
+                        {p.code === "undef_cite" && onOpenCite && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenCite();
+                            }}
+                            className="inline-flex items-center gap-1 rounded border border-line bg-panel px-1.5 py-0.5 text-[10px] font-medium text-accent hover:border-accent"
+                          >
+                            <BookMarked size={10} /> Pick citation
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })
           )
         ) : (
           <pre className="select-text whitespace-pre-wrap px-3 py-2 font-mono text-[11px] leading-relaxed text-muted">

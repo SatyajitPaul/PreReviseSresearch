@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Download, FileDown, Plus, Search, Upload } from "lucide-react";
 import { Button, Input, Kbd } from "@/components/ui";
-import { useItems } from "@/lib/queries";
+import { useItems, useItemsUsageSummary, useProjects } from "@/lib/queries";
 import { LibrarySidebar } from "./LibrarySidebar";
 import { ItemTable } from "./ItemTable";
 import { ItemDetail } from "./ItemDetail";
@@ -25,7 +25,23 @@ export function LibraryPage() {
   }, [query]);
 
   const filter = useMemo(() => viewToFilter(view, debounced), [view, debounced]);
-  const { data: items = [], isFetching } = useItems(filter);
+  const { data: rawItems = [], isFetching } = useItems(filter);
+  const { data: usage = [] } = useItemsUsageSummary();
+  const { data: projects = [] } = useProjects();
+
+  const usageMap = useMemo(() => new Map(usage.map((u) => [u.itemId, u])), [usage]);
+  const projectNames = useMemo(
+    () => new Map(projects.map((p) => [p.id, p.title])),
+    [projects],
+  );
+
+  const items = useMemo(() => {
+    if (view.kind === "used") return rawItems.filter((it) => usageMap.has(it.id));
+    if (view.kind === "project") {
+      return rawItems.filter((it) => usageMap.get(it.id)?.projectIds.includes(view.id));
+    }
+    return rawItems;
+  }, [rawItems, view, usageMap]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -89,7 +105,7 @@ export function LibraryPage() {
           <span>Drop PDFs anywhere to import</span>
         </div>
 
-        <ItemTable items={items} />
+        <ItemTable items={items} usageMap={usageMap} projectNames={projectNames} />
       </section>
 
       <ItemDetail id={activeId} count={selected.length} />

@@ -2,6 +2,7 @@
 //! deadlines, response letters and project snapshots.
 //! See docs/contracts/m7-tracker.md.
 
+pub mod hub;
 pub mod letter;
 pub mod snapshots;
 pub mod split;

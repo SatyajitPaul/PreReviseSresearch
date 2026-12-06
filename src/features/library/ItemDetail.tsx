@@ -7,7 +7,10 @@ import {
   ExternalLink,
   FileText,
   FolderPlus,
+  KanbanSquare,
+  Link2,
   Paperclip,
+  PenLine,
   Pencil,
   Star,
   Tag as TagIcon,
@@ -16,12 +19,24 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { AiScoreBadge } from "@/components/AiDetectorPanel";
 import { Button, Select } from "@/components/ui";
 import { toast } from "@/components/toast";
 import { api, errorMessage } from "@/lib/ipc";
 import { itemLink } from "@/lib/format";
-import { useCollections, useItem, useRefreshLibrary, useTags } from "@/lib/queries";
-import { ITEM_TYPES, type Item, type ItemInput, type ReadStatus } from "@/lib/types";
+import {
+  useAnalyzeItemAi,
+  useCollections,
+  useItem,
+  useItemProjects,
+  useLinkProjectItem,
+  useProjects,
+  useRefreshLibrary,
+  useTags,
+  useUnlinkProjectItem,
+} from "@/lib/queries";
+import { ITEM_TYPES, type Item, type ItemInput, type PaperRole, type ReadStatus } from "@/lib/types";
+import { STAGE_LABEL } from "@/features/tracker/stages";
 import { ItemForm } from "./ItemForm";
 import { copyBib, exportBib } from "./exportActions";
 import { useLibraryUi } from "./store";
@@ -42,7 +57,20 @@ export function ItemDetail({ id, count }: { id: number | null; count: number }) 
 }
 
 function toInput(it: Item): ItemInput {
-  const { id: _id, pdfPath: _p, lastPage: _lp, readStatus: _r, rating: _ra, addedAt: _a, modifiedAt: _m, tags: _t, collectionIds: _c, ...rest } = it;
+  const {
+    id: _id,
+    pdfPath: _p,
+    lastPage: _lp,
+    readStatus: _r,
+    rating: _ra,
+    addedAt: _a,
+    modifiedAt: _m,
+    tags: _t,
+    collectionIds: _c,
+    aiScore: _as,
+    aiScannedAt: _at,
+    ...rest
+  } = it;
   return rest;
 }
 
@@ -50,9 +78,17 @@ function DetailInner({ id }: { id: number }) {
   const { data: item } = useItem(id);
   const navigate = useNavigate();
   const { data: collections = [] } = useCollections();
+  const { data: usedIn = [] } = useItemProjects(id);
+  const { data: allProjects = [] } = useProjects();
+  const linkProject = useLinkProjectItem();
+  const unlinkProject = useUnlinkProjectItem();
+  const analyzeAi = useAnalyzeItemAi(id);
   const refresh = useRefreshLibrary();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<ItemInput | null>(null);
+  const [linking, setLinking] = useState(false);
+  const [pickProjectId, setPickProjectId] = useState<string>("");
+  const [pickRole, setPickRole] = useState<PaperRole>("related");
 
   useEffect(() => {
     setEditing(false);
@@ -223,6 +259,176 @@ function DetailInner({ id }: { id: number }) {
         </div>
 
         <TagEditor item={item} />
+
+        {/* M9: Offline AI Detector score on PDF */}
+        {item.pdfPath && (
+          <div className="rounded-lg border border-line bg-sunken/40 p-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <Label>Offline AI detector</Label>
+              <AiScoreBadge
+                score={item.aiScore}
+                scanning={analyzeAi.isPending}
+                onClick={async () => {
+                  if (item.aiScore != null) {
+                    navigate(`/read/${item.id}?ai=1`);
+                  } else {
+                    try {
+                      await analyzeAi.mutateAsync();
+                      navigate(`/read/${item.id}?ai=1`);
+                    } catch (e) {
+                      toast.error(errorMessage(e));
+                    }
+                  }
+                }}
+              />
+            </div>
+            <p className="mt-1 text-[11px] text-muted">
+              {item.aiScore != null
+                ? "Click the score to open the PDF and highlight suspected AI-written passages."
+                : "Runs locally on CPU (TF-IDF + stylometry) with zero internet required."}
+            </p>
+          </div>
+        )}
+
+        {/* M9: Bidirectional Paper <-> Written Manuscript relations */}
+        <div>
+          <div className="mb-1 flex items-center justify-between">
+            <Label>Used in written papers ({usedIn.length})</Label>
+            {allProjects.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setLinking((v) => !v)}
+                className="inline-flex items-center gap-0.5 text-[11px] text-accent hover:underline"
+              >
+                <Link2 size={11} /> {linking ? "Done" : "Link paper"}
+              </button>
+            )}
+          </div>
+          {linking && (
+            <div className="mb-2 flex items-center gap-1.5 rounded-lg border border-line bg-sunken/50 p-2">
+              <Select
+                value={pickProjectId}
+                onChange={(e) => setPickProjectId(e.target.value)}
+                className="h-7 flex-1 text-[11px]"
+              >
+                <option value="">Choose manuscript…</option>
+                {allProjects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.title}
+                  </option>
+                ))}
+              </Select>
+              <Select
+                value={pickRole}
+                onChange={(e) => setPickRole(e.target.value as PaperRole)}
+                className="h-7 w-24 text-[11px]"
+              >
+                <option value="related">Related</option>
+                <option value="baseline">Baseline</option>
+                <option value="methodology">Method</option>
+                <option value="background">Background</option>
+                <option value="dataset">Dataset</option>
+                <option value="compare">Compare</option>
+              </Select>
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={!pickProjectId || linkProject.isPending}
+                onClick={() => {
+                  const pid = Number(pickProjectId);
+                  if (!pid) return;
+                  linkProject.mutate(
+                    { projectId: pid, itemId: item.id, role: pickRole },
+                    {
+                      onSuccess: () => {
+                        setPickProjectId("");
+                        setLinking(false);
+                        toast.success("Linked to manuscript");
+                      },
+                      onError: (e) => toast.error(errorMessage(e)),
+                    },
+                  );
+                }}
+              >
+                Add
+              </Button>
+            </div>
+          )}
+          {usedIn.length === 0 ? (
+            <p className="text-[12px] text-muted">
+              Not cited or linked in any written paper yet.
+            </p>
+          ) : (
+            <div className="space-y-1.5">
+              {usedIn.map((u) => (
+                <div
+                  key={u.projectId}
+                  className="rounded-lg border border-line bg-sunken/40 p-2 text-[12px]"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="truncate font-medium text-ink" title={u.projectTitle}>
+                        {u.projectTitle}
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-muted">
+                        <span className="rounded bg-panel px-1.5 py-0.5">
+                          {STAGE_LABEL[u.stage] ?? u.stage}
+                        </span>
+                        {u.citedCount > 0 && (
+                          <span className="rounded bg-accent-soft px-1.5 py-0.5 font-medium text-accent">
+                            Cited {u.citedCount}×
+                          </span>
+                        )}
+                        {u.manualRole && (
+                          <span className="rounded bg-panel px-1.5 py-0.5 capitalize">
+                            {u.manualRole}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const first = u.occurrences[0];
+                          navigate(
+                            first
+                              ? `/write/${u.projectId}?file=${encodeURIComponent(first.file)}&line=${first.line}`
+                              : `/write/${u.projectId}`,
+                          );
+                        }}
+                        title="Open in LaTeX editor"
+                        className="rounded p-1 text-muted hover:bg-panel hover:text-accent"
+                      >
+                        <PenLine size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/tracker/${u.projectId}?tab=papers`)}
+                        title="Open in Research Hub"
+                        className="rounded p-1 text-muted hover:bg-panel hover:text-accent"
+                      >
+                        <KanbanSquare size={12} />
+                      </button>
+                      {u.manualRole && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            unlinkProject.mutate({ projectId: u.projectId, itemId: item.id })
+                          }
+                          title="Remove manual link"
+                          className="rounded p-1 text-muted hover:bg-panel hover:text-danger"
+                        >
+                          <X size={11} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
 
         <div>
           <Label>Collections</Label>

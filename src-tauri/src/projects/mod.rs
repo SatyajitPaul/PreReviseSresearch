@@ -1,6 +1,7 @@
 pub mod compile;
 pub mod figures;
 pub mod logparse;
+pub mod relations;
 pub mod synctex;
 pub mod templates;
 
@@ -39,6 +40,8 @@ pub struct Project {
     pub main_file: String,
     pub created_at: String,
     pub dir: String,
+    pub ai_score: Option<i64>,
+    pub ai_scanned_at: Option<String>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -49,7 +52,7 @@ pub struct FileEntry {
     pub size: u64,
 }
 
-const COLS: &str = "id, slug, title, venue, stage, deadline, main_file, created_at";
+const COLS: &str = "id, slug, title, venue, stage, deadline, main_file, created_at, ai_score, ai_scanned_at";
 
 fn slugify(title: &str) -> String {
     let s: String = title
@@ -83,11 +86,11 @@ pub fn safe_join(root: &Path, rel: &str) -> AppResult<PathBuf> {
     Ok(root.join(rel_path))
 }
 
-static CITE_RE: Lazy<Regex> = Lazy::new(|| {
+pub(crate) static CITE_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"\\(?:[a-zA-Z]*cite[a-zA-Z]*|nocite)\*?\s*(?:\[[^\]]*\]\s*){0,2}\{([^}]*)\}").unwrap()
 });
-static COMMENT_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?m)(^|[^\\])%.*$").unwrap());
-static VERB_RE: Lazy<Regex> =
+pub(crate) static COMMENT_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?m)(^|[^\\])%.*$").unwrap());
+pub(crate) static VERB_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"\\verb\*?(?:\|[^|\n]*\||\+[^+\n]*\+|![^!\n]*!)").unwrap());
 
 /// All citation keys used in a piece of LaTeX (comments ignored).
@@ -121,6 +124,8 @@ fn row(r: &Row, root: &Path) -> rusqlite::Result<Project> {
         deadline: r.get(5)?,
         main_file: r.get(6)?,
         created_at: r.get(7)?,
+        ai_score: r.get(8)?,
+        ai_scanned_at: r.get(9)?,
     })
 }
 

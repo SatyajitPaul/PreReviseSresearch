@@ -55,8 +55,8 @@ fn which(exe: &str) -> Option<PathBuf> {
 /// Map a file name as TeX printed it in the log to a project-relative path.
 fn project_file_mapper(root: &Path) -> impl Fn(&str) -> Option<String> + '_ {
     move |name: &str| {
-        let n = name.trim_matches(|c| c == '"' || c == '\'');
-        let n = n.strip_prefix("./").unwrap_or(n);
+        let n = name.trim_matches(|c| c == '"' || c == '\'').replace('\\', "/");
+        let n = n.strip_prefix("./").unwrap_or(&n);
         if n.is_empty() || n.contains("texmf") {
             return None;
         }
@@ -165,29 +165,26 @@ pub fn compile(
     for f in &missing_figures {
         problems.insert(
             0,
-            Problem {
-                severity: "warning".into(),
-                file: Some(f.tex_file.clone()),
-                line: Some(f.line),
-                message: format!(
+            Problem::simple(
+                "warning",
+                Some(f.tex_file.clone()),
+                Some(f.line),
+                format!(
                     "Figure “{}” is missing, so a grey placeholder is shown. Upload it with the ⤒ button in Files.",
                     f.name
                 ),
-            },
+            ),
         );
     }
     if !status.success() {
         for e in engine_errors {
             if !problems.iter().any(|p| p.message == e) {
-                problems.push(Problem {
-                    severity: "error".into(),
-                    file: None,
-                    line: None,
-                    message: e,
-                });
+                problems.push(Problem::simple("error", None, None, e));
             }
         }
     }
+    super::logparse::enrich_all(&mut problems);
+    super::logparse::locate_missing_positions(&mut problems, root, main_file);
     let pdf_fresh = pdf
         .metadata()
         .and_then(|m| m.modified())

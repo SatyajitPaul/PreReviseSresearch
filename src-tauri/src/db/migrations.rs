@@ -2,7 +2,7 @@ use rusqlite_migration::{Migrations, M};
 
 /// Schema migrations. Never edit a shipped migration; append a new one.
 pub fn migrations() -> Migrations<'static> {
-    Migrations::new(vec![M::up(V1), M::up(V2), M::up(V3)])
+    Migrations::new(vec![M::up(V1), M::up(V2), M::up(V3), M::up(V4)])
 }
 
 const V1: &str = r#"
@@ -183,4 +183,57 @@ CREATE TRIGGER items_au AFTER UPDATE OF title, authors, venue, abstract, citekey
     VALUES ('item', new.id, new.id, new.title,
             new.authors || ' ' || new.venue || ' ' || new.abstract || ' ' || new.citekey || ' ' || new.fulltext);
 END;
+"#;
+
+/// M9 (v0.1.6): paper-project relation metadata, cached offline AI detector scores,
+/// and Project Tracker Research Hub tables (brainstorm, discussions, tasks/checklists).
+const V4: &str = r#"
+ALTER TABLE project_items ADD COLUMN role TEXT NOT NULL DEFAULT 'related';
+ALTER TABLE project_items ADD COLUMN note TEXT NOT NULL DEFAULT '';
+ALTER TABLE project_items ADD COLUMN added_at TEXT NOT NULL DEFAULT '';
+
+ALTER TABLE items ADD COLUMN ai_score INTEGER;
+ALTER TABLE items ADD COLUMN ai_scanned_at TEXT;
+
+ALTER TABLE projects ADD COLUMN ai_score INTEGER;
+ALTER TABLE projects ADD COLUMN ai_scanned_at TEXT;
+
+CREATE TABLE project_brainstorm (
+    id          INTEGER PRIMARY KEY,
+    project_id  INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    section     TEXT NOT NULL DEFAULT 'rq',      -- rq | hypothesis | contribution | gap | experiment | risk
+    title       TEXT NOT NULL DEFAULT '',
+    body        TEXT NOT NULL DEFAULT '',
+    status      TEXT NOT NULL DEFAULT 'idea',    -- idea | active | validated | dropped
+    position    INTEGER NOT NULL DEFAULT 0,
+    created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+    modified_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
+CREATE INDEX project_brainstorm_proj ON project_brainstorm(project_id, section, position);
+
+CREATE TABLE project_discussions (
+    id          INTEGER PRIMARY KEY,
+    project_id  INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    author      TEXT NOT NULL DEFAULT 'Me',
+    kind        TEXT NOT NULL DEFAULT 'note',    -- meeting | advisor | decision | question | note
+    body        TEXT NOT NULL DEFAULT '',
+    resolved    INTEGER NOT NULL DEFAULT 0,
+    linked_file TEXT,
+    linked_line INTEGER,
+    created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+    modified_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
+CREATE INDEX project_discussions_proj ON project_discussions(project_id, created_at);
+
+CREATE TABLE project_tasks (
+    id          INTEGER PRIMARY KEY,
+    project_id  INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    kind        TEXT NOT NULL DEFAULT 'todo',    -- todo | checklist
+    category    TEXT NOT NULL DEFAULT '',
+    title       TEXT NOT NULL DEFAULT '',
+    done        INTEGER NOT NULL DEFAULT 0,
+    position    INTEGER NOT NULL DEFAULT 0,
+    created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
+CREATE INDEX project_tasks_proj ON project_tasks(project_id, kind, position);
 "#;

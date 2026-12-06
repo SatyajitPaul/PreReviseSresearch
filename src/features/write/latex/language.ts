@@ -87,6 +87,33 @@ export const editorTheme = EditorView.theme({
     backgroundColor: "color-mix(in srgb, var(--color-warn) 30%, transparent)",
     transition: "background-color 1.2s",
   },
+  ".cm-problem-flash-error": {
+    backgroundColor: "color-mix(in srgb, var(--color-danger) 24%, transparent)",
+    boxShadow: "inset 3px 0 0 var(--color-danger)",
+    transition: "background-color 1.4s",
+  },
+  ".cm-problem-flash-warn": {
+    backgroundColor: "color-mix(in srgb, var(--color-warn) 26%, transparent)",
+    boxShadow: "inset 3px 0 0 var(--color-warn)",
+    transition: "background-color 1.4s",
+  },
+  ".cm-smart-match": {
+    backgroundColor: "color-mix(in srgb, var(--color-warn) 28%, transparent)",
+    borderRadius: "2px",
+  },
+  ".cm-smart-match-current": {
+    backgroundColor: "color-mix(in srgb, var(--color-accent) 38%, transparent)",
+    outline: "1px solid var(--color-accent)",
+    borderRadius: "2px",
+  },
+  ".cm-ai-moderate": {
+    backgroundColor: "color-mix(in srgb, var(--color-warn) 16%, transparent)",
+    boxShadow: "inset 3px 0 0 var(--color-warn)",
+  },
+  ".cm-ai-high": {
+    backgroundColor: "color-mix(in srgb, var(--color-danger) 16%, transparent)",
+    boxShadow: "inset 3px 0 0 var(--color-danger)",
+  },
 });
 
 export const latexHighlighting = syntaxHighlighting(highlight);

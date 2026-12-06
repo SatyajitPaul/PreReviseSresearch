@@ -63,10 +63,12 @@ pub struct Item {
     pub last_page: i64,
     pub tags: Vec<String>,
     pub collection_ids: Vec<i64>,
+    pub ai_score: Option<i64>,
+    pub ai_scanned_at: Option<String>,
 }
 
 const ITEM_COLS: &str = "id, citekey, item_type, title, authors, year, venue, volume, issue, pages, \
-    publisher, doi, arxiv_id, url, abstract, extra, pdf_path, read_status, rating, added_at, modified_at, last_page";
+    publisher, doi, arxiv_id, url, abstract, extra, pdf_path, read_status, rating, added_at, modified_at, last_page, ai_score, ai_scanned_at";
 
 fn row_to_item(r: &Row) -> rusqlite::Result<Item> {
     let authors: String = r.get(4)?;
@@ -96,6 +98,8 @@ fn row_to_item(r: &Row) -> rusqlite::Result<Item> {
         last_page: r.get(21)?,
         tags: vec![],
         collection_ids: vec![],
+        ai_score: r.get(22)?,
+        ai_scanned_at: r.get(23)?,
     })
 }
 

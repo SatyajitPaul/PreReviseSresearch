@@ -4,6 +4,7 @@ use crate::commands::AppState;
 use crate::error::{AppError, AppResult};
 use crate::projects::compile::{self, CompileResult};
 use crate::projects::logparse::Problem;
+use crate::projects::relations::{ItemProjectLink, ItemUsageSummary, ProjectPapersReport};
 use crate::projects::synctex::{PdfLocation, SyncTex};
 use crate::projects::{rel_path, safe_join, templates, FileEntry, Project};
 use serde::Serialize;
@@ -170,16 +171,19 @@ pub async fn compile_project(
 
     // TeX already reports undefined citations; add guidance only where it helps.
     if !sync.library_only.is_empty() {
-        result.problems.insert(0, Problem {
-            severity: "warning".into(),
-            file: None,
-            line: None,
-            message: format!(
-                "{} citation(s) ({}) are in your library, but this paper only uses its own .bib file. Add `refs` to the bibliography (e.g. \\bibliography{{Reference,refs}}) to include library entries.",
-                sync.library_only.len(),
-                sync.library_only.iter().take(4).cloned().collect::<Vec<_>>().join(", ")
+        result.problems.insert(
+            0,
+            Problem::simple(
+                "warning",
+                None,
+                None,
+                format!(
+                    "{} citation(s) ({}) are in your library, but this paper only uses its own .bib file. Add `refs` to the bibliography (e.g. \\bibliography{{Reference,refs}}) to include library entries.",
+                    sync.library_only.len(),
+                    sync.library_only.iter().take(4).cloned().collect::<Vec<_>>().join(", ")
+                ),
             ),
-        });
+        );
     }
     Ok(CompileResponse { result, missing_citations: sync.missing })
 }
@@ -261,4 +265,44 @@ pub fn import_project_bib(
         let file = safe_join(&l.project_dir(&p), &path)?;
         l.import_bibtex(&file, None, &mut |_, _| {})
     })
+}
+
+// ---------- M9: bidirectional library <-> manuscript relations ----------
+
+#[tauri::command]
+pub fn list_items_usage_summary(state: State<AppState>) -> AppResult<Vec<ItemUsageSummary>> {
+    state.with_lib(|l| l.list_items_usage_summary())
+}
+
+#[tauri::command]
+pub fn list_item_projects(state: State<AppState>, item_id: i64) -> AppResult<Vec<ItemProjectLink>> {
+    state.with_lib(|l| l.list_item_projects(item_id))
+}
+
+#[tauri::command]
+pub fn list_project_papers(
+    state: State<AppState>,
+    project_id: i64,
+) -> AppResult<ProjectPapersReport> {
+    state.with_lib(|l| l.list_project_papers(project_id))
+}
+
+#[tauri::command]
+pub fn link_project_item(
+    state: State<AppState>,
+    project_id: i64,
+    item_id: i64,
+    role: String,
+    note: String,
+) -> AppResult<()> {
+    state.with_lib(|l| l.link_project_item(project_id, item_id, &role, &note))
+}
+
+#[tauri::command]
+pub fn unlink_project_item(
+    state: State<AppState>,
+    project_id: i64,
+    item_id: i64,
+) -> AppResult<()> {
+    state.with_lib(|l| l.unlink_project_item(project_id, item_id))
 }

@@ -18,6 +18,7 @@ Last updated: 2026-12-06.
 | M6 | SyncTeX both ways, `\cite` autocomplete from library, auto bibliography | ✅ Done | Writes library entries to the file named in `\bibliography{…}`, never touches hand-written `.bib` |
 | M7 | Submission and revision tracker: Kanban, review rounds, comment splitter, response letter, git snapshots (private `.prr-snapshots/`), deadline notifications | ✅ Done | Contract: `docs/contracts/m7-tracker.md`. **Not yet clicked through by the user in the real app.** |
 | M8 | App icon, auto-updater, release CI (macOS + Windows) | ✅ Done | v0.1.3 published with signed latest.json for all 3 platforms. End-to-end update test still pending (§2 step 4). |
+| M9 | v0.1.6: Editor Snapshot button, Smart Find & Replace, Problems fix suggestions + jump, bidirectional Paper ↔ Manuscript relations, Offline Hybrid AI Detector (TF-IDF + 8-family stylometry + Logistic Regression + Pro Humanize placeholder), Tracker Research Hub (Notes, Brainstorm, Discussion, Related Papers, Checklist) | ✅ Done | Contract: `docs/contracts/m9-research-hub.md`. Migration V4. |
 
 Tests after M7: **159 Rust** (1 ignored manual test), **208 Vitest**, clippy `-D warnings` clean, `tsc` clean.
 

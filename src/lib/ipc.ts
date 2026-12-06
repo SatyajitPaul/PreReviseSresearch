@@ -31,6 +31,21 @@ import type {
   ReadStatus,
   Settings,
   Tag,
+  // M9
+  AiReport,
+  BrainstormItem,
+  BrainstormSection,
+  BrainstormStatus,
+  DiscussionEntry,
+  DiscussionKind,
+  ItemProjectLink,
+  ItemUsageSummary,
+  PaperRole,
+  ProjectNote,
+  ProjectPapersReport,
+  ProjectReadiness,
+  ProjectTask,
+  TaskKind,
 } from "./types";
 
 // Typed wrappers around Tauri commands (see src-tauri/src/commands.rs).
@@ -174,6 +189,98 @@ export const api = {
     invoke<FileDiff[]>("diff_snapshots", { projectId, from, to }),
   restoreSnapshot: (projectId: number, id: string) =>
     invoke<Snapshot>("restore_snapshot", { projectId, id }),
+
+  // ---- M9 (v0.1.6): Relations, Offline Hybrid AI Detector & Research Hub ----
+  listItemsUsageSummary: () => invoke<ItemUsageSummary[]>("list_items_usage_summary"),
+  listItemProjects: (itemId: number) => invoke<ItemProjectLink[]>("list_item_projects", { itemId }),
+  listProjectPapers: (projectId: number) =>
+    invoke<ProjectPapersReport>("list_project_papers", { projectId }),
+  linkProjectItem: (projectId: number, itemId: number, role: PaperRole, note = "") =>
+    invoke<void>("link_project_item", { projectId, itemId, role, note }),
+  unlinkProjectItem: (projectId: number, itemId: number) =>
+    invoke<void>("unlink_project_item", { projectId, itemId }),
+
+  analyzeProjectAi: (projectId: number) => invoke<AiReport>("analyze_project_ai", { projectId }),
+  analyzeItemAi: (itemId: number) => invoke<AiReport>("analyze_item_ai", { itemId }),
+
+  getProjectNote: (projectId: number) =>
+    invoke<ProjectNote | null>("get_project_note", { projectId }),
+  saveProjectNote: (projectId: number, body: string) =>
+    invoke<ProjectNote>("save_project_note", { projectId, body }),
+
+  listBrainstormItems: (projectId: number) =>
+    invoke<BrainstormItem[]>("list_brainstorm_items", { projectId }),
+  createBrainstormItem: (
+    projectId: number,
+    section: BrainstormSection,
+    title: string,
+    body = "",
+    status: BrainstormStatus = "idea",
+  ) =>
+    invoke<BrainstormItem>("create_brainstorm_item", {
+      projectId,
+      section,
+      title,
+      body,
+      status,
+    }),
+  updateBrainstormItem: (
+    id: number,
+    section: BrainstormSection,
+    title: string,
+    body: string,
+    status: BrainstormStatus,
+  ) => invoke<BrainstormItem>("update_brainstorm_item", { id, section, title, body, status }),
+  deleteBrainstormItem: (id: number) => invoke<void>("delete_brainstorm_item", { id }),
+
+  listDiscussions: (projectId: number) =>
+    invoke<DiscussionEntry[]>("list_discussions", { projectId }),
+  createDiscussion: (
+    projectId: number,
+    author: string,
+    kind: DiscussionKind,
+    body: string,
+    linkedFile: string | null = null,
+    linkedLine: number | null = null,
+  ) =>
+    invoke<DiscussionEntry>("create_discussion", {
+      projectId,
+      author,
+      kind,
+      body,
+      linkedFile,
+      linkedLine,
+    }),
+  updateDiscussion: (
+    id: number,
+    author: string,
+    kind: DiscussionKind,
+    body: string,
+    resolved: boolean,
+    linkedFile: string | null = null,
+    linkedLine: number | null = null,
+  ) =>
+    invoke<DiscussionEntry>("update_discussion", {
+      id,
+      author,
+      kind,
+      body,
+      resolved,
+      linkedFile,
+      linkedLine,
+    }),
+  deleteDiscussion: (id: number) => invoke<void>("delete_discussion", { id }),
+
+  listProjectTasks: (projectId: number, kind?: TaskKind | null) =>
+    invoke<ProjectTask[]>("list_project_tasks", { projectId, kind: kind ?? null }),
+  createProjectTask: (projectId: number, kind: TaskKind, category: string, title: string) =>
+    invoke<ProjectTask>("create_project_task", { projectId, kind, category, title }),
+  updateProjectTask: (id: number, title: string, category: string, done: boolean) =>
+    invoke<ProjectTask>("update_project_task", { id, title, category, done }),
+  deleteProjectTask: (id: number) => invoke<void>("delete_project_task", { id }),
+
+  getProjectReadiness: (projectId: number) =>
+    invoke<ProjectReadiness>("get_project_readiness", { projectId }),
 };
 
 export function errorMessage(e: unknown): string {

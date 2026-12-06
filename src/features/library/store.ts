@@ -4,6 +4,8 @@ import type { ItemFilter, ReadStatus } from "@/lib/types";
 export type View =
   | { kind: "all" }
   | { kind: "unfiled" }
+  | { kind: "used" }
+  | { kind: "project"; id: number }
   | { kind: "collection"; id: number }
   | { kind: "tag"; name: string }
   | { kind: "status"; status: ReadStatus };

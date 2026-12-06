@@ -35,6 +35,8 @@ export interface Item extends Omit<ItemInput, "citekey"> {
   modifiedAt: string;
   tags: string[];
   collectionIds: number[];
+  aiScore?: number | null;
+  aiScannedAt?: string | null;
 }
 
 export type ReadStatus = "unread" | "reading" | "read";
@@ -133,6 +135,8 @@ export interface Project {
   mainFile: string;
   createdAt: string;
   dir: string;
+  aiScore?: number | null;
+  aiScannedAt?: string | null;
 }
 
 export interface TemplateInfo {
@@ -152,6 +156,9 @@ export interface Problem {
   file: string | null;
   line: number | null;
   message: string;
+  suggestion?: string | null;
+  code?: string | null;
+  symbol?: string | null;
 }
 
 export interface CompileResponse {
@@ -315,4 +322,167 @@ export interface FileDiff {
   status: "added" | "deleted" | "modified" | "renamed";
   binary: boolean;
   lines: DiffLine[];
+}
+
+// ---- M9 (v0.1.6): Relations, Offline Hybrid AI Detector & Research Hub ----
+
+export type PaperRole =
+  | "related"
+  | "background"
+  | "baseline"
+  | "methodology"
+  | "dataset"
+  | "compare";
+
+export interface CiteOccurrence {
+  file: string;
+  line: number;
+}
+
+export interface ItemUsageSummary {
+  itemId: number;
+  projectIds: number[];
+  projectCount: number;
+  citedCount: number;
+}
+
+export interface ItemProjectLink {
+  projectId: number;
+  projectTitle: string;
+  stage: string;
+  venue: string;
+  citedCount: number;
+  occurrences: CiteOccurrence[];
+  manualRole: PaperRole | null;
+  note: string;
+}
+
+export interface ProjectPaperLink {
+  item: Item;
+  citedCount: number;
+  occurrences: CiteOccurrence[];
+  manualRole: PaperRole | null;
+  note: string;
+}
+
+export interface ProjectPapersReport {
+  papers: ProjectPaperLink[];
+  undefinedCitekeys: string[];
+}
+
+export interface AiSignalBreakdown {
+  key: string;
+  label: string;
+  /** 0-100 contribution intensity for this feature family. */
+  score: number;
+  weight: number;
+  detail: string;
+}
+
+export interface AiNgramHit {
+  term: string;
+  weight: number;
+}
+
+export interface AiFlaggedSpan {
+  file: string | null;
+  startLine: number | null;
+  endLine: number | null;
+  startOffset: number;
+  endOffset: number;
+  excerpt: string;
+  /** 0-100 estimated AI likelihood for this passage. */
+  score: number;
+  confidence: "moderate" | "high";
+  reasons: string[];
+}
+
+export interface AiReport {
+  overallScore: number | null;
+  band: "insufficient" | "low" | "moderate" | "high";
+  wordCount: number;
+  scannedAt: string;
+  modelVersion: string;
+  disclaimer: string;
+  signals: AiSignalBreakdown[];
+  topNgrams: AiNgramHit[];
+  spans: AiFlaggedSpan[];
+}
+
+export interface ProjectNote {
+  id: number;
+  projectId: number;
+  body: string;
+  modifiedAt: string;
+}
+
+export type BrainstormSection =
+  | "rq"
+  | "hypothesis"
+  | "contribution"
+  | "gap"
+  | "experiment"
+  | "risk";
+
+export type BrainstormStatus = "idea" | "active" | "validated" | "dropped";
+
+export interface BrainstormItem {
+  id: number;
+  projectId: number;
+  section: BrainstormSection;
+  title: string;
+  body: string;
+  status: BrainstormStatus;
+  position: number;
+  createdAt: string;
+  modifiedAt: string;
+}
+
+export type DiscussionKind = "meeting" | "advisor" | "decision" | "question" | "note";
+
+export interface DiscussionEntry {
+  id: number;
+  projectId: number;
+  author: string;
+  kind: DiscussionKind;
+  body: string;
+  resolved: boolean;
+  linkedFile: string | null;
+  linkedLine: number | null;
+  createdAt: string;
+  modifiedAt: string;
+}
+
+export type TaskKind = "todo" | "checklist";
+
+export interface ProjectTask {
+  id: number;
+  projectId: number;
+  kind: TaskKind;
+  category: string;
+  title: string;
+  done: boolean;
+  position: number;
+  createdAt: string;
+}
+
+export interface AutoCheck {
+  key: string;
+  label: string;
+  status: "pass" | "warn" | "fail";
+  detail: string;
+  actionTab: string | null;
+}
+
+export interface ProjectReadiness {
+  wordCount: number;
+  citedPaperCount: number;
+  linkedPaperCount: number;
+  undefinedCiteCount: number;
+  undefinedRefCount: number;
+  missingFigureCount: number;
+  snapshotCount: number;
+  openComments: number;
+  aiScore: number | null;
+  checks: AutoCheck[];
 }

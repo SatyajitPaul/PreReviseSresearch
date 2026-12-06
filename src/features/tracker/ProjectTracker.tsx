@@ -1,11 +1,28 @@
 import clsx from "clsx";
-import { ArrowLeft, Camera, ChevronDown, History, MessagesSquare, PenLine } from "lucide-react";
+import {
+  ArrowLeft,
+  BookOpen,
+  Camera,
+  ChevronDown,
+  ClipboardCheck,
+  History,
+  Lightbulb,
+  MessageCircle,
+  MessagesSquare,
+  PenLine,
+  StickyNote,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "@/components/toast";
 import { errorMessage } from "@/lib/ipc";
 import { useProject, useSetProjectStage, useUpdateProject } from "@/lib/queries";
 import type { Project, Stage } from "@/lib/types";
+import { BrainstormTab } from "./BrainstormTab";
+import { ChecklistTab } from "./ChecklistTab";
+import { DiscussionTab } from "./DiscussionTab";
+import { NotesTab } from "./NotesTab";
+import { RelatedPapersTab } from "./RelatedPapersTab";
 import { Reviews } from "./Reviews";
 import { Snapshots } from "./Snapshots";
 import { Timeline } from "./Timeline";
@@ -13,8 +30,13 @@ import { STAGES, stageLabel } from "./stages";
 import { DeadlineBadge, MOD, NotePopover, PopoverMenu, StageDot } from "./ui";
 
 const TABS = [
-  { key: "timeline", label: "Timeline", icon: History },
+  { key: "notes", label: "Notes", icon: StickyNote },
+  { key: "brainstorm", label: "Brainstorm", icon: Lightbulb },
+  { key: "discussion", label: "Discussion", icon: MessageCircle },
+  { key: "papers", label: "Papers", icon: BookOpen },
+  { key: "checklist", label: "Checklist", icon: ClipboardCheck },
   { key: "reviews", label: "Reviews", icon: MessagesSquare },
+  { key: "timeline", label: "Timeline", icon: History },
   { key: "snapshots", label: "Snapshots", icon: Camera },
 ] as const;
 type Tab = (typeof TABS)[number]["key"];
@@ -23,14 +45,18 @@ export default function ProjectTracker() {
   const id = Number(useParams().projectId);
   const { data: project, error } = useProject(id);
   const [params, setParams] = useSearchParams();
-  const tab: Tab = (TABS.find((t) => t.key === params.get("tab"))?.key ?? "reviews") as Tab;
+  const defaultTab: Tab =
+    project && (project.stage === "under_review" || project.stage === "revise")
+      ? "reviews"
+      : "notes";
+  const tab: Tab = (TABS.find((t) => t.key === params.get("tab"))?.key ?? defaultTab) as Tab;
   const setTab = (t: Tab) => setParams((p) => ({ ...Object.fromEntries(p), tab: t }), { replace: true });
 
-  // ⌘1/2/3 switch tabs.
+  // ⌘1–⌘8 switch tabs.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
-      const i = ["1", "2", "3"].indexOf(e.key);
+      const i = ["1", "2", "3", "4", "5", "6", "7", "8"].indexOf(e.key);
       if (i < 0) return;
       e.preventDefault();
       setTab(TABS[i].key);
@@ -56,7 +82,7 @@ export default function ProjectTracker() {
   return (
     <div className="flex h-full flex-col">
       <Header project={project} />
-      <nav className="flex shrink-0 gap-1 border-b border-line bg-panel px-6" role="tablist">
+      <nav className="flex shrink-0 gap-1 overflow-x-auto border-b border-line bg-panel px-6" role="tablist">
         {TABS.map((t, i) => (
           <button
             key={t.key}
@@ -65,7 +91,7 @@ export default function ProjectTracker() {
             onClick={() => setTab(t.key)}
             title={`${t.label} (${MOD}${i + 1})`}
             className={clsx(
-              "-mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-[13px]",
+              "-mb-px flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2 text-[13px]",
               tab === t.key ? "border-accent font-medium text-ink" : "border-transparent text-muted hover:text-ink",
             )}
           >
@@ -74,6 +100,11 @@ export default function ProjectTracker() {
         ))}
       </nav>
       <div className="min-h-0 flex-1">
+        {tab === "notes" && <NotesTab project={project} onSwitchTab={(t) => setTab(t as Tab)} />}
+        {tab === "brainstorm" && <BrainstormTab project={project} />}
+        {tab === "discussion" && <DiscussionTab project={project} />}
+        {tab === "papers" && <RelatedPapersTab project={project} />}
+        {tab === "checklist" && <ChecklistTab project={project} onSwitchTab={(t) => setTab(t as Tab)} />}
         {tab === "timeline" && <Timeline project={project} />}
         {tab === "reviews" && <Reviews project={project} />}
         {tab === "snapshots" && <Snapshots project={project} />}

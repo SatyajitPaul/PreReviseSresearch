@@ -10,10 +10,12 @@ import {
   ArrowLeft,
   ArrowRightToLine,
   BookMarked,
+  Camera,
   CheckCircle2,
   ListTree,
   Loader2,
   Play,
+  Search,
   X,
   FolderTree,
   KanbanSquare,
@@ -22,17 +24,28 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BEFORE_UPDATE_EVENT } from "@/lib/updater";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { Button, Kbd } from "@/components/ui";
+import { AiDetectorPanel, AiScoreBadge } from "@/components/AiDetectorPanel";
+import { Button, Input, Kbd } from "@/components/ui";
 import { toast } from "@/components/toast";
 import { api, errorMessage } from "@/lib/ipc";
-import { keys, useItems, useProject, useProjectFiles, useSettings } from "@/lib/queries";
-import type { Item, Problem } from "@/lib/types";
+import {
+  keys,
+  useAnalyzeProjectAi,
+  useItems,
+  useProject,
+  useProjectFiles,
+  useSettings,
+  useSnapshotNow,
+} from "@/lib/queries";
+import type { AiFlaggedSpan, AiReport, Item, Problem } from "@/lib/types";
 import { CitePicker } from "./CitePicker";
-import { Editor, type EditorHandle } from "./Editor";
+import { Editor, type EditorHandle, type FlashKind } from "./Editor";
 import { FileTree } from "./FileTree";
+import { FindReplaceBar } from "./FindReplaceBar";
 import { Outline } from "./Outline";
 import { PdfPreview } from "./PdfPreview";
 import { ProblemsPanel } from "./ProblemsPanel";
+import type { TextMatch } from "./findReplace";
 import { labels as findLabels, outline, wordCount } from "./latex/analysis";
 import { useWorkspace } from "./store";
 
@@ -63,6 +76,21 @@ export function Workspace() {
   const [cursorLine, setCursorLine] = useState(1);
   const [pdfWidth, setPdfWidth] = useState(() => Number(localStorage.getItem("prr.pdfWidth")) || 46);
 
+  // M9: Snapshot popover, Smart Find & Replace, and Offline AI Detector state.
+  const [snapOpen, setSnapOpen] = useState(false);
+  const [snapMsg, setSnapMsg] = useState("");
+  const snapshotMut = useSnapshotNow(id);
+
+  const [findOpen, setFindOpen] = useState(false);
+  const [findSeed, setFindSeed] = useState("");
+  const [findWithReplace, setFindWithReplace] = useState(false);
+
+  const analyzeAi = useAnalyzeProjectAi(id);
+  const [aiReport, setAiReport] = useState<AiReport | null>(null);
+  const [showAiPanel, setShowAiPanel] = useState(false);
+  const [showAiHighlights, setShowAiHighlights] = useState(false);
+  const autoAiTriggered = useRef(false);
+
   // Refs used by long-lived callbacks (editor keymaps, completion sources, timers).
   const itemsRef = useRef<Item[]>([]);
   itemsRef.current = items;
@@ -78,7 +106,7 @@ export function Workspace() {
 
   // ---------- open / load ----------
   const openFile = useCallback(
-    async (path: string, line?: number) => {
+    async (path: string, line?: number, flash: FlashKind = "sync") => {
       if (IMAGE_EXT.test(path)) {
         setImagePreview(path);
         return;
@@ -91,7 +119,7 @@ export function Workspace() {
       try {
         const content = editor.current?.has(path) ? null : await api.readProjectFile(id, path);
         useWorkspace.getState().open(path);
-        editor.current?.show(path, content, line);
+        editor.current?.show(path, content, line, flash);
         const text = editor.current?.content(path) ?? "";
         setActiveText(text);
         if (path.endsWith(".tex")) labelsByFile.current.set(path, findLabels(text));
@@ -343,6 +371,69 @@ export function Workspace() {
     [],
   );
 
+  const runAiScan = useCallback(
+    async (openPanel = true) => {
+      try {
+        await saveAll();
+        const rep = await analyzeAi.mutateAsync();
+        setAiReport(rep);
+        if (openPanel) {
+          setShowAiPanel(true);
+          setShowAiHighlights(true);
+        }
+      } catch (e) {
+        toast.error(errorMessage(e));
+      }
+    },
+    [saveAll, analyzeAi],
+  );
+
+  // `?ai=1` deep link (from Projects card or Tracker readiness).
+  useEffect(() => {
+    if (!project || searchParams.get("ai") !== "1" || autoAiTriggered.current) return;
+    autoAiTriggered.current = true;
+    void runAiScan(true);
+  }, [project, searchParams, runAiScan]);
+
+  const handleCreateSnapshot = useCallback(async () => {
+    try {
+      await saveAll();
+      const msg = snapMsg.trim() || "Editor snapshot";
+      const snap = await snapshotMut.mutateAsync(msg);
+      setSnapOpen(false);
+      setSnapMsg("");
+      toast.success(`Snapshot ${snap.shortId} saved (“${snap.message}”)`);
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
+  }, [saveAll, snapMsg, snapshotMut]);
+
+  const openFindBar = useCallback((withReplace: boolean) => {
+    setFindSeed(editor.current?.selectedText() ?? "");
+    setFindWithReplace(withReplace);
+    setFindOpen(true);
+  }, []);
+
+  const loadAllTexFiles = useCallback(async () => {
+    const texEntries = filesRef.current.filter((p) => p.endsWith(".tex"));
+    const results = await Promise.all(
+      texEntries.map(async (p) => {
+        const cached = editor.current?.content(p);
+        if (cached != null) return { path: p, content: cached };
+        try {
+          return { path: p, content: await api.readProjectFile(id, p) };
+        } catch {
+          return null;
+        }
+      }),
+    );
+    return results.filter((x): x is { path: string; content: string } => x !== null);
+  }, [id]);
+
+  const handleMatchesChange = useCallback((matches: TextMatch[], idx: number) => {
+    editor.current?.setSearchHighlights(matches, idx);
+  }, []);
+
   const keysForEditor = useMemo(
     () => ({
       save: () => {
@@ -351,8 +442,11 @@ export function Workspace() {
       compile: () => compile(),
       syncToPdf: () => syncToPdf(),
       cite: () => setCiting(true),
+      snapshot: () => setSnapOpen(true),
+      find: () => openFindBar(false),
+      replace: () => openFindBar(true),
     }),
-    [saveAll, compile, syncToPdf],
+    [saveAll, compile, syncToPdf, openFindBar],
   );
 
   // Splitter between editor and PDF.
@@ -393,16 +487,82 @@ export function Workspace() {
         <Link
           to={`/tracker/${id}`}
           className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted hover:bg-sunken hover:text-ink"
-          title="Stage, reviews and snapshots for this paper"
+          title="Notes, brainstorm, discussion, papers, reviews & snapshots"
         >
-          <KanbanSquare size={13} /> Tracker
+          <KanbanSquare size={13} /> Hub
         </Link>
+        <div className="relative">
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => setSnapOpen((o) => !o)}
+            title="Create project snapshot (⌘⇧S)"
+          >
+            <Camera size={13} /> Snapshot
+          </Button>
+          {snapOpen && (
+            <div
+              className="absolute right-0 top-9 z-40 w-72 rounded-xl border border-line bg-panel p-3 shadow-lg"
+              onKeyDown={(e) => {
+                if (e.key === "Escape") setSnapOpen(false);
+              }}
+            >
+              <div className="mb-1.5 text-[12px] font-semibold">Create snapshot</div>
+              <Input
+                autoFocus
+                value={snapMsg}
+                onChange={(e) => setSnapMsg(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && handleCreateSnapshot()}
+                placeholder="Label (e.g. Before revision)"
+              />
+              <div className="mt-2.5 flex items-center justify-between gap-2">
+                <Link
+                  to={`/tracker/${id}?tab=snapshots`}
+                  className="text-[11px] text-accent hover:underline"
+                >
+                  View history
+                </Link>
+                <div className="flex gap-1.5">
+                  <Button size="sm" variant="ghost" onClick={() => setSnapOpen(false)}>
+                    Cancel
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={snapshotMut.isPending}
+                    onClick={handleCreateSnapshot}
+                  >
+                    {snapshotMut.isPending ? <Loader2 size={12} className="animate-spin" /> : null}
+                    Save
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+        <Button size="sm" variant="ghost" onClick={() => openFindBar(false)} title="Smart Find & Replace (⌘F / ⌘H)">
+          <Search size={13} /> Find
+        </Button>
         <Button size="sm" variant="ghost" onClick={() => setCiting(true)} title="Insert citation (⌘⇧C)">
           <BookMarked size={13} /> Cite
         </Button>
         <Button size="sm" variant="ghost" onClick={syncToPdf} title="Show this line in the PDF (⌘J)">
-          <ArrowRightToLine size={13} /> Show in PDF
+          <ArrowRightToLine size={13} /> PDF
         </Button>
+        <AiScoreBadge
+          score={aiReport?.overallScore ?? project.aiScore}
+          scanning={analyzeAi.isPending}
+          active={showAiPanel}
+          onClick={() => {
+            if (!aiReport) {
+              void runAiScan(true);
+            } else {
+              const next = !showAiPanel;
+              setShowAiPanel(next);
+              setShowAiHighlights(next);
+            }
+          }}
+        />
         <button
           onClick={() => setShowProblems((s) => !s)}
           className="flex h-7 items-center gap-2 rounded-md px-2 text-[12px] hover:bg-sunken"
@@ -562,11 +722,31 @@ export function Workspace() {
                 fontSize={settings?.editorFontSize ?? 14}
                 vimMode={settings?.vimMode ?? false}
                 problems={problems}
+                aiSpans={aiReport?.spans}
+                showAiHighlights={showAiHighlights}
                 activePath={ws.active}
                 completionData={completionData}
                 onChange={onChange}
                 onCursorLine={setCursorLine}
                 keys={keysForEditor}
+              />
+              <FindReplaceBar
+                open={findOpen}
+                initialQuery={findSeed}
+                showReplaceInitial={findWithReplace}
+                docText={activeText}
+                selection={editor.current?.selectionRange() ?? null}
+                onMatchesChange={handleMatchesChange}
+                onSelectMatch={(m) => editor.current?.selectRange(m.from, m.to)}
+                onReplaceOne={(m, text) => editor.current?.replaceRange(m.from, m.to, text)}
+                onReplaceAll={(edits) => editor.current?.replaceAllRanges(edits)}
+                onLoadAllTexFiles={loadAllTexFiles}
+                onJumpToFile={(file, line) => void openFile(file, line, "sync")}
+                onClose={() => {
+                  setFindOpen(false);
+                  editor.current?.setSearchHighlights([], -1);
+                  editor.current?.focus();
+                }}
               />
               {imagePreview && (
                 <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-panel p-6">
@@ -583,12 +763,18 @@ export function Workspace() {
               )}
             </div>
             {showProblems && (
-              <div className="h-48 shrink-0">
+              <div className="h-56 shrink-0">
                 <ProblemsPanel
                   result={ws.result}
                   liveLog={ws.liveLog}
                   error={ws.compileError}
-                  onJump={(p: Problem) => p.file && openFile(p.file, p.line ?? undefined)}
+                  mainFile={project.mainFile}
+                  onJump={(p: Problem) => {
+                    const target = p.file ?? project.mainFile;
+                    const kind: FlashKind = p.severity === "error" ? "error" : "warn";
+                    void openFile(target, p.line ?? 1, kind);
+                  }}
+                  onOpenCite={() => setCiting(true)}
                   onClose={() => setShowProblems(false)}
                 />
               </div>
@@ -598,10 +784,31 @@ export function Workspace() {
               <span>Ln {cursorLine}</span>
               <div className="flex-1" />
               <span>
-                <Kbd>⌘S</Kbd> save & compile · <Kbd>⌘J</Kbd> show in PDF · double-click PDF to jump back
+                <Kbd>⌘S</Kbd> save & compile · <Kbd>⌘F</Kbd> find · <Kbd>⌘⇧S</Kbd> snapshot · <Kbd>⌘J</Kbd> PDF
               </span>
             </div>
           </div>
+          {showAiPanel && (
+            <div className="w-80 shrink-0 border-l border-line">
+              <AiDetectorPanel
+                report={aiReport}
+                scanning={analyzeAi.isPending}
+                highlightsOn={showAiHighlights}
+                onToggleHighlights={() => setShowAiHighlights((v) => !v)}
+                onRescan={() => void runAiScan(true)}
+                onSelectSpan={(span: AiFlaggedSpan) => {
+                  setShowAiHighlights(true);
+                  const target = span.file ?? project.mainFile;
+                  const kind: FlashKind = span.confidence === "high" ? "error" : "warn";
+                  void openFile(target, span.startLine ?? 1, kind);
+                }}
+                onClose={() => {
+                  setShowAiPanel(false);
+                  setShowAiHighlights(false);
+                }}
+              />
+            </div>
+          )}
           <div
             onMouseDown={dragSplit}
             className="w-1 shrink-0 cursor-col-resize bg-line/60 hover:bg-accent"
