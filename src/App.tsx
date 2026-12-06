@@ -5,16 +5,21 @@ import { useLibrary, useSettings } from "@/lib/queries";
 import { Shell } from "@/app/Shell";
 import { UpdateBanner } from "@/app/UpdateBanner";
 import { startAutoCheck } from "@/lib/updater";
+import { startDeadlineChecks } from "@/lib/notifications";
 import { Welcome } from "@/features/welcome/Welcome";
 import { LibraryPage } from "@/features/library/LibraryPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
-import { ComingSoon } from "@/app/ComingSoon";
 import { ProjectsPage } from "@/features/write/ProjectsPage";
 
 // Heavy screens (pdf.js, CodeMirror) load on demand, in their own chunks.
 const ReaderPage = lazy(() => import("@/features/reader/ReaderPage"));
 const Workspace = lazy(() =>
   import("@/features/write/Workspace").then((m) => ({ default: m.Workspace })),
+);
+// Both tracker screens share one chunk.
+const TrackerBoard = lazy(() => import("@/features/tracker/tracker").then((m) => ({ default: m.TrackerBoard })));
+const ProjectTracker = lazy(() =>
+  import("@/features/tracker/tracker").then((m) => ({ default: m.ProjectTracker })),
 );
 
 function Lazy({ children }: { children: React.ReactNode }) {
@@ -50,6 +55,10 @@ export default function App() {
   // Update checks run app-wide, including on the Welcome screen.
   useEffect(() => startAutoCheck(), []);
 
+  // Deadline notifications while a library is open (checks now, then hourly).
+  const libraryRoot = library?.root;
+  useEffect(() => (libraryRoot ? startDeadlineChecks() : undefined), [libraryRoot]);
+
   if (isLoading) return null;
 
   return (
@@ -80,10 +89,17 @@ export default function App() {
               <Route
                 path="/tracker"
                 element={
-                  <ComingSoon
-                    title="Submission & revision tracker"
-                    text="Kanban of your papers by stage, reviewer comments with responses, auto-generated response letters and version snapshots."
-                  />
+                  <Lazy>
+                    <TrackerBoard />
+                  </Lazy>
+                }
+              />
+              <Route
+                path="/tracker/:projectId"
+                element={
+                  <Lazy>
+                    <ProjectTracker />
+                  </Lazy>
                 }
               />
               <Route path="/settings" element={<SettingsPage />} />

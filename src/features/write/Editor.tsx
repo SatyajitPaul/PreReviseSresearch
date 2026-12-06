@@ -3,7 +3,14 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirro
 import { bracketMatching, indentOnInput } from "@codemirror/language";
 import { lintGutter, setDiagnostics, type Diagnostic } from "@codemirror/lint";
 import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
-import { Compartment, EditorSelection, EditorState, StateEffect, StateField } from "@codemirror/state";
+import {
+  Compartment,
+  EditorSelection,
+  EditorState,
+  StateEffect,
+  StateField,
+  type Extension,
+} from "@codemirror/state";
 import {
   Decoration,
   drawSelection,
@@ -14,7 +21,6 @@ import {
   lineNumbers,
   type DecorationSet,
 } from "@codemirror/view";
-import { vim } from "@replit/codemirror-vim";
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import type { Problem } from "@/lib/types";
 import { latexCompletions, type CompletionData } from "./latex/completions";
@@ -68,6 +74,17 @@ const flashField = StateField.define<DecorationSet>({
   provide: (f) => EditorView.decorations.from(f),
 });
 
+// Vim bindings are large and rarely enabled: load them on demand into their own chunk.
+let vimExt: (() => Extension) | null = null;
+let vimLoading: Promise<void> | null = null;
+function loadVim(): Promise<void> {
+  vimLoading ??= import("@replit/codemirror-vim").then((m) => {
+    vimExt = m.vim;
+  });
+  return vimLoading;
+}
+const vimExtension = (on: boolean): Extension => (on && vimExt ? vimExt() : []);
+
 export const Editor = forwardRef<EditorHandle, Props>(function Editor(props, ref) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
@@ -81,7 +98,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(props, ref
   function extensions() {
     const k = () => latest.current.keys;
     return [
-      vimComp.current.of(latest.current.vimMode ? vim() : []),
+      vimComp.current.of(vimExtension(latest.current.vimMode)),
       fontComp.current.of(EditorView.theme({ "&": { fontSize: `${latest.current.fontSize}px` } })),
       lineNumbers(),
       highlightActiveLineGutter(),
@@ -141,14 +158,23 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(props, ref
 
   // Live-reconfigure vim mode and font size on every cached state too.
   useEffect(() => {
-    const effects = [
-      vimComp.current.reconfigure(props.vimMode ? vim() : []),
-      fontComp.current.reconfigure(EditorView.theme({ "&": { fontSize: `${props.fontSize}px` } })),
-    ];
-    view.current?.dispatch({ effects });
-    for (const [p, st] of states.current) {
-      if (p !== current.current) states.current.set(p, st.update({ effects }).state);
-    }
+    let cancelled = false;
+    const apply = () => {
+      if (cancelled) return;
+      const effects = [
+        vimComp.current.reconfigure(vimExtension(props.vimMode)),
+        fontComp.current.reconfigure(EditorView.theme({ "&": { fontSize: `${props.fontSize}px` } })),
+      ];
+      view.current?.dispatch({ effects });
+      for (const [p, st] of states.current) {
+        if (p !== current.current) states.current.set(p, st.update({ effects }).state);
+      }
+    };
+    if (props.vimMode && !vimExt) loadVim().then(apply, () => {});
+    else apply();
+    return () => {
+      cancelled = true;
+    };
   }, [props.vimMode, props.fontSize]);
 
   // Diagnostics for the visible file.

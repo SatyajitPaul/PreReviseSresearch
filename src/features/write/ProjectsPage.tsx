@@ -8,18 +8,10 @@ import { toast } from "@/components/toast";
 import { api, errorMessage } from "@/lib/ipc";
 import { relativeDate } from "@/lib/format";
 import { keys, useProjects, useTemplates } from "@/lib/queries";
+import { STAGE_LABEL } from "@/features/tracker/stages";
 
-export const STAGE_LABEL: Record<string, string> = {
-  idea: "Idea",
-  drafting: "Drafting",
-  internal_review: "Internal review",
-  submitted: "Submitted",
-  under_review: "Under review",
-  revise: "Revise",
-  resubmitted: "Resubmitted",
-  accepted: "Accepted",
-  rejected: "Rejected",
-};
+// Moved to the tracker feature; re-exported so existing imports keep working.
+export { STAGE_LABEL };
 
 export function ProjectsPage() {
   const { data: projects = [], isLoading } = useProjects();
