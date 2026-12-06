@@ -18,10 +18,18 @@ export function Shell({ library }: { library: LibraryInfo }) {
         <img
           src={appIcon}
           alt="PreReviseResearch"
-          title={`PreReviseResearch: ${name}`}
+          title={`PreReviseResearch${import.meta.env.DEV ? " [DEV]" : ""}: ${name}`}
           draggable={false}
-          className="mb-2 h-11 w-11"
+          className="mb-1 h-11 w-11"
         />
+        {import.meta.env.DEV && (
+          <span
+            title="Development build — isolated from installed production app"
+            className="mb-1 rounded bg-accent-soft px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-accent"
+          >
+            DEV
+          </span>
+        )}
         {NAV.map(({ to, label, icon: Icon }) => (
           <RailLink key={to} to={to} label={label} icon={<Icon size={18} />} />
         ))}

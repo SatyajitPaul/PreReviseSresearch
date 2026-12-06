@@ -76,6 +76,7 @@ pub fn check_library(path: String) -> OpenCheck {
 #[tauri::command]
 pub fn open_library(state: State<AppState>, path: String) -> AppResult<LibraryInfo> {
     let root = PathBuf::from(&path);
+    crate::settings::guard_not_production_library(&root)?;
     let lib = Library::open(&root)?;
     let info = lib.info()?;
     let mut guard = state.library.lock().unwrap();

@@ -139,6 +139,11 @@ export function clearDismissed() {
  * ready, because on Windows the installer terminates the app as soon as install starts.
  */
 export async function installUpdate(): Promise<void> {
+  if (import.meta.env.DEV) {
+    throw new Error(
+      "In-app updates are disabled in development builds so the installed production app is not overwritten.",
+    );
+  }
   const { phase } = useUpdater.getState();
   if (phase === "downloading" || phase === "installing") return;
   if (!pending) throw new Error("No update available");

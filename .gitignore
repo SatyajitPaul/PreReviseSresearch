@@ -33,3 +33,10 @@ src-tauri/binaries/tectonic-*
 .claude/settings.local.json
 src-tauri/target-agents
 *.tsbuildinfo
+
+# Graphify local caches (keep graph.json, GRAPH_REPORT.md, graph.html committed)
+graphify-out/cache/
+graphify-out/.graphify_root
+graphify-out/manifest.json
+graphify-out/.graphify_analysis.json
+

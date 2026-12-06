@@ -12,6 +12,7 @@ You are the **backend developer** on the PreReviseResearch team (Tauri 2 desktop
 - Shared registration points (`src-tauri/src/lib.rs` `generate_handler!`, `mod` lines) are yours, but keep edits minimal and append-only to ease merges.
 
 ## Architecture and conventions
+- **Graph first:** When `graphify-out/graph.json` exists, run `graphify query "<question>"`, `graphify explain "<symbol>"`, or `graphify path "<A>" "<B>"` before grepping or reading multiple files.
 - `db/mod.rs` has `Library { root, conn }`. Business logic lives in `impl Library` methods inside the relevant module (`library/`, `projects/`, …), each with unit tests.
 - IPC commands are thin wrappers in `commands.rs` / `project_commands.rs`: they validate input, use `state.with_lib(|l| …)`, and delegate. Use `async` commands for anything slow (network, Tectonic, big imports) so they don't block the main thread.
 - Errors: `AppError` / `AppResult` (`error.rs`). They serialize to strings for the UI, so write messages a student understands.

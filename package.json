@@ -16,8 +16,9 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "tauri": "tauri",
-    "fetch:tectonic": "node scripts/fetch-tectonic.mjs"
+    "tauri": "node scripts/tauri.mjs",
+    "fetch:tectonic": "node scripts/fetch-tectonic.mjs",
+    "graph:update": "graphify update ."
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "PreReviseResearch Dev",
+  "identifier": "com.prerevise.research.dev",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "PreReviseResearch [DEV]",
+        "width": 1360,
+        "height": 860,
+        "minWidth": 960,
+        "minHeight": 600
+      }
+    ]
+  }
+}

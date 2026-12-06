@@ -57,11 +57,27 @@ export function Welcome() {
             draggable={false}
             className="-ml-2 mb-3 h-20 w-20"
           />
-          <h1 className="font-serif text-3xl font-semibold tracking-tight">PreReviseResearch</h1>
+          <div className="flex items-center gap-2.5">
+            <h1 className="font-serif text-3xl font-semibold tracking-tight">PreReviseResearch</h1>
+            {import.meta.env.DEV && (
+              <span
+                title="Development build — isolated from installed production app"
+                className="rounded-md bg-accent-soft px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-accent"
+              >
+                DEV
+              </span>
+            )}
+          </div>
           <p className="mt-2 text-[14px] leading-relaxed text-muted">
             Collect papers, read and annotate them, write in LaTeX with a live PDF, and take each
             manuscript through review and revision, all in one place.
           </p>
+          {import.meta.env.DEV && (
+            <p className="mt-2 text-[12px] text-muted">
+              Running in isolated development mode — settings, WebView data, and updates are
+              separated from any installed production copy.
+            </p>
+          )}
         </div>
 
         <div className="grid grid-cols-2 gap-3">

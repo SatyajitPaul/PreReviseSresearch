@@ -19,6 +19,7 @@ The backend is being built **at the same time** in another worktree, so code aga
 - Never edit `src-tauri/**`.
 
 ## Architecture and conventions
+- **Graph first:** When `graphify-out/graph.json` exists, run `graphify query "<question>"`, `graphify explain "<symbol>"`, or `graphify path "<A>" "<B>"` before grepping or reading multiple files.
 - Routing: `src/App.tsx` uses `HashRouter`, and screens live in `src/features/<area>/`. Lazy-load heavy screens (`React.lazy` + `Suspense`) so big libraries like pdf.js and CodeMirror stay out of the main chunk.
 - Data: TanStack Query hooks live in `src/lib/queries.ts` (add new ones there, with keys in `keys`). After mutations, call `useRefreshLibrary()` or invalidate specific keys.
 - UI kit:

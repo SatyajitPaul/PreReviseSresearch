@@ -16,9 +16,9 @@ export default defineConfig(() => ({
     strictPort: true,
     host: host || false,
     hmr: host ? { protocol: "ws", host, port: 1421 } : undefined,
-    // Agent worktrees live in .claude/worktrees; never watch or test them from main.
-    watch: { ignored: ["**/src-tauri/**", "**/.claude/**"] },
+    // Agent worktrees and graphify outputs live in the repo; never watch or test them from main.
+    watch: { ignored: ["**/src-tauri/**", "**/.claude/**", "**/.agents/**", "**/.codex/**", "**/graphify-out/**"] },
   },
   build: { target: "es2022" },
-  test: { exclude: ["**/node_modules/**", "**/dist/**", "**/.claude/**", "**/src-tauri/**"] },
+  test: { exclude: ["**/node_modules/**", "**/dist/**", "**/.claude/**", "**/.agents/**", "**/.codex/**", "**/graphify-out/**", "**/src-tauri/**"] },
 }));

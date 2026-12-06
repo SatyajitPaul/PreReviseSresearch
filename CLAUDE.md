@@ -56,9 +56,21 @@ Small one-layer changes (a few lines) skip the team; the lead does them directly
 ## Conventions
 - Never edit a shipped migration. Validate UI paths with `projects::safe_join`. Slow commands must be `async`.
 - UI: use theme tokens (light and dark), keyboard shortcuts (`⌘` maps to `Ctrl`), and lazy-load heavy routes.
+- Dev/prod isolation: `pnpm tauri dev` and `pnpm tauri build --debug` automatically merge `src-tauri/tauri.dev.conf.json` (`com.prerevise.research.dev`, `[DEV]` window title) via `scripts/tauri.mjs`, Rust debug builds store settings in `PreReviseResearch-Dev/settings.json` (tests use a temp dir; override with `PRR_CONFIG_DIR`), debug builds refuse to open any library registered in production `PreReviseResearch/settings.json` (override with `PRR_ALLOW_PROD_LIBRARY=1`), and in-app updater installs are disabled in dev. Never weaken this isolation.
 - Commit only when the user or this workflow calls for it. Commit messages end with the attribution trailer from the session.
 
 <!-- claude-reflect: learned rules (saved from the band; edit freely) -->
 ## Learned rules
 - For development work, coordinate one lead, one frontend, one backend, and one test agent working in parallel to speed up development and optimize the app.
 <!-- end claude-reflect -->
+
+## graphify
+
+This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.
+
+Rules:
+- When graphify-out/graph.json exists, run `graphify query "<question>"` before your first grep, search or source-file read for a codebase question, and put this rule in every subagent prompt that explores code. Read raw files only for lines the graph or an earlier read already located. Use `graphify path "<A>" "<B>"` for relationships and `graphify explain "<concept>"` for focused concepts. These return a scoped subgraph, usually much smaller than GRAPH_REPORT.md or raw grep output.
+- If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
+- Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
+- After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
+- A committed graphify-out/graph.json is rewritten whole on every build, so a large diff to it in a pull request is expected. Do not flag it as churn or suggest skipping the graph rebuild or its hooks.

@@ -1,0 +1,11 @@
+# Graphify ignore patterns (in addition to .gitignore)
+graphify-out/
+.agents/
+.claude/
+.codex/
+src-tauri/icons/
+src-tauri/target/
+src-tauri/target-agents/
+src-tauri/binaries/
+pnpm-lock.yaml
+src-tauri/Cargo.lock
