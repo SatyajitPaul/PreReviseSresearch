@@ -15,10 +15,10 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { Button, Select } from "@/components/ui";
 import { toast } from "@/components/toast";
 import { api, errorMessage } from "@/lib/ipc";
-import { extractPdfText } from "@/lib/pdf";
 import { itemLink } from "@/lib/format";
 import { useCollections, useItem, useRefreshLibrary, useTags } from "@/lib/queries";
 import { ITEM_TYPES, type Item, type ItemInput, type ReadStatus } from "@/lib/types";
@@ -42,12 +42,13 @@ export function ItemDetail({ id, count }: { id: number | null; count: number }) 
 }
 
 function toInput(it: Item): ItemInput {
-  const { id: _id, pdfPath: _p, readStatus: _r, rating: _ra, addedAt: _a, modifiedAt: _m, tags: _t, collectionIds: _c, ...rest } = it;
+  const { id: _id, pdfPath: _p, lastPage: _lp, readStatus: _r, rating: _ra, addedAt: _a, modifiedAt: _m, tags: _t, collectionIds: _c, ...rest } = it;
   return rest;
 }
 
 function DetailInner({ id }: { id: number }) {
   const { data: item } = useItem(id);
+  const navigate = useNavigate();
   const { data: collections = [] } = useCollections();
   const refresh = useRefreshLibrary();
   const [editing, setEditing] = useState(false);
@@ -79,6 +80,7 @@ function DetailInner({ id }: { id: number }) {
     const file = await open({ filters: [{ name: "PDF", extensions: ["pdf"] }] });
     if (typeof file !== "string") return;
     try {
+      const { extractPdfText } = await import("@/lib/pdf"); // keeps pdf.js out of the main chunk
       const text = await extractPdfText(file).catch(() => ({ fulltext: "" }));
       await api.attachPdf(item!.id, file, text.fulltext);
       await refresh();
@@ -88,7 +90,7 @@ function DetailInner({ id }: { id: number }) {
     }
   }
 
-  async function openPdf() {
+  async function openExternal() {
     const abs = await api.pdfAbsPath(item!.id);
     if (abs) openPath(abs).catch((e) => toast.error(errorMessage(e)));
   }
@@ -141,9 +143,14 @@ function DetailInner({ id }: { id: number }) {
 
         <div className="mt-3 flex flex-wrap gap-1.5">
           {item.pdfPath ? (
-            <Button size="sm" variant="primary" onClick={openPdf}>
-              <FileText size={13} /> Open PDF
-            </Button>
+            <>
+              <Button size="sm" variant="primary" onClick={() => navigate(`/read/${item.id}`)}>
+                <FileText size={13} /> Open PDF
+              </Button>
+              <Button size="sm" title="Open in system viewer" onClick={openExternal}>
+                <ExternalLink size={13} /> System viewer
+              </Button>
+            </>
           ) : (
             <Button size="sm" onClick={attach}>
               <Paperclip size={13} /> Attach PDF

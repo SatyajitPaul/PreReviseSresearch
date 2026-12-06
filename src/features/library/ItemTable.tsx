@@ -1,7 +1,7 @@
 import clsx from "clsx";
 import { ArrowDown, ArrowUp, FileText, Library } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { openPath } from "@tauri-apps/plugin-opener";
+import { useNavigate } from "react-router-dom";
 import { EmptyState } from "@/components/ui";
 import { toast } from "@/components/toast";
 import { api, errorMessage } from "@/lib/ipc";
@@ -24,6 +24,7 @@ export function ItemTable({ items }: { items: Item[] }) {
   const anchor = useRef<number | null>(null);
   const refresh = useRefreshLibrary();
   const bodyRef = useRef<HTMLDivElement>(null);
+  const navigate = useNavigate();
 
   const sorted = useMemo(() => {
     const val = (it: Item): string | number => {
@@ -63,10 +64,9 @@ export function ItemTable({ items }: { items: Item[] }) {
     }
   }
 
-  async function openPdf(item: Item) {
+  function openPdf(item: Item) {
     if (!item.pdfPath) return toast.info("No PDF attached. Use the details panel to attach one");
-    const abs = await api.pdfAbsPath(item.id);
-    if (abs) openPath(abs).catch((e) => toast.error(errorMessage(e)));
+    navigate(`/read/${item.id}`);
   }
 
   // Keyboard: arrows move selection, Delete removes, Enter opens, Cmd+A selects all.
@@ -115,7 +115,8 @@ export function ItemTable({ items }: { items: Item[] }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [sorted, selected, select, refresh]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sorted, selected, select, refresh, navigate]);
 
   if (items.length === 0) {
     return query ? (

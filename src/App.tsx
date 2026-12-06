@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { HashRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Toaster } from "@/components/toast";
 import { useLibrary, useSettings } from "@/lib/queries";
@@ -8,7 +8,22 @@ import { LibraryPage } from "@/features/library/LibraryPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 import { ComingSoon } from "@/app/ComingSoon";
 import { ProjectsPage } from "@/features/write/ProjectsPage";
-import { Workspace } from "@/features/write/Workspace";
+
+// Heavy screens (pdf.js, CodeMirror) load on demand, in their own chunks.
+const ReaderPage = lazy(() => import("@/features/reader/ReaderPage"));
+const Workspace = lazy(() =>
+  import("@/features/write/Workspace").then((m) => ({ default: m.Workspace })),
+);
+
+function Lazy({ children }: { children: React.ReactNode }) {
+  return (
+    <Suspense
+      fallback={<div className="flex h-full items-center justify-center text-muted">Loading…</div>}
+    >
+      {children}
+    </Suspense>
+  );
+}
 
 function useTheme() {
   const { data: settings } = useSettings();
@@ -41,7 +56,22 @@ export default function App() {
               <Route index element={<Navigate to="/library" replace />} />
               <Route path="/library" element={<LibraryPage />} />
               <Route path="/write" element={<ProjectsPage />} />
-              <Route path="/write/:id" element={<Workspace />} />
+              <Route
+                path="/write/:id"
+                element={
+                  <Lazy>
+                    <Workspace />
+                  </Lazy>
+                }
+              />
+              <Route
+                path="/read/:itemId"
+                element={
+                  <Lazy>
+                    <ReaderPage />
+                  </Lazy>
+                }
+              />
               <Route
                 path="/tracker"
                 element={

@@ -44,3 +44,9 @@ export function itemLink(item: Item): string | null {
   if (item.arxivId) return `https://arxiv.org/abs/${item.arxivId}`;
   return item.url || null;
 }
+
+/** "my_paper-v2.pdf" -> "my paper v2" */
+export function fileStem(path: string): string {
+  const base = path.split(/[\\/]/).pop() ?? path;
+  return base.replace(/\.pdf$/i, "").replace(/[_-]+/g, " ").trim();
+}

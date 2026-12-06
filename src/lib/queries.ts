@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./ipc";
-import type { ItemFilter, Settings } from "./types";
+import type { Annotation, AnnotationInput, Item, ItemFilter, ItemNote, Settings } from "./types";
 
 export const keys = {
   library: ["library"] as const,
@@ -13,6 +13,8 @@ export const keys = {
   project: (id: number) => ["project", id] as const,
   projectFiles: (id: number) => ["projectFiles", id] as const,
   templates: ["templates"] as const,
+  annotations: (itemId: number) => ["annotations", itemId] as const,
+  itemNote: (itemId: number) => ["itemNote", itemId] as const,
 };
 
 export const useLibrary = () => useQuery({ queryKey: keys.library, queryFn: api.currentLibrary });
@@ -57,3 +59,92 @@ export const useProjectFiles = (id: number) =>
   useQuery({ queryKey: keys.projectFiles(id), queryFn: () => api.listProjectFiles(id) });
 export const useTemplates = () =>
   useQuery({ queryKey: keys.templates, queryFn: api.listTemplates, staleTime: Infinity });
+
+// ---------- reader: annotations & item notes ----------
+
+export const useAnnotations = (itemId: number) =>
+  useQuery({ queryKey: keys.annotations(itemId), queryFn: () => api.listAnnotations(itemId) });
+
+export const useItemNote = (itemId: number) =>
+  useQuery({ queryKey: keys.itemNote(itemId), queryFn: () => api.getItemNote(itemId) });
+
+let tempId = -1;
+
+/** Create with an optimistic placeholder (negative id) so highlighting feels instant. */
+export function useCreateAnnotation(itemId: number) {
+  const qc = useQueryClient();
+  const key = keys.annotations(itemId);
+  return useMutation({
+    mutationFn: (input: AnnotationInput) => api.createAnnotation(input),
+    onMutate: async (input) => {
+      await qc.cancelQueries({ queryKey: key });
+      const prev = qc.getQueryData<Annotation[]>(key);
+      const temp: Annotation = { ...input, id: tempId--, createdAt: new Date().toISOString() };
+      qc.setQueryData<Annotation[]>(key, (old = []) => [...old, temp]);
+      return { prev, tempId: temp.id };
+    },
+    onError: (_e, _v, ctx) => ctx && qc.setQueryData(key, ctx.prev),
+    onSuccess: (created, _v, ctx) =>
+      qc.setQueryData<Annotation[]>(key, (old = []) =>
+        old.map((a) => (a.id === ctx?.tempId ? created : a)),
+      ),
+    onSettled: () => qc.invalidateQueries({ queryKey: key }),
+  });
+}
+
+export function useUpdateAnnotation(itemId: number) {
+  const qc = useQueryClient();
+  const key = keys.annotations(itemId);
+  return useMutation({
+    mutationFn: (v: { id: number; color?: string; comment?: string }) =>
+      api.updateAnnotation(v.id, { color: v.color, comment: v.comment }),
+    onMutate: async (v) => {
+      await qc.cancelQueries({ queryKey: key });
+      const prev = qc.getQueryData<Annotation[]>(key);
+      qc.setQueryData<Annotation[]>(key, (old = []) =>
+        old.map((a) =>
+          a.id === v.id
+            ? ({ ...a, ...(v.color != null && { color: v.color }), ...(v.comment != null && { comment: v.comment }) } as Annotation)
+            : a,
+        ),
+      );
+      return { prev };
+    },
+    onError: (_e, _v, ctx) => ctx && qc.setQueryData(key, ctx.prev),
+    onSuccess: (updated) =>
+      qc.setQueryData<Annotation[]>(key, (old = []) => old.map((a) => (a.id === updated.id ? updated : a))),
+  });
+}
+
+export function useDeleteAnnotation(itemId: number) {
+  const qc = useQueryClient();
+  const key = keys.annotations(itemId);
+  return useMutation({
+    mutationFn: (id: number) => api.deleteAnnotation(id),
+    onMutate: async (id) => {
+      await qc.cancelQueries({ queryKey: key });
+      const prev = qc.getQueryData<Annotation[]>(key);
+      qc.setQueryData<Annotation[]>(key, (old = []) => old.filter((a) => a.id !== id));
+      return { prev };
+    },
+    onError: (_e, _v, ctx) => ctx && qc.setQueryData(key, ctx.prev),
+    onSettled: () => qc.invalidateQueries({ queryKey: key }),
+  });
+}
+
+export function useSaveItemNote(itemId: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: string) => api.saveItemNote(itemId, body),
+    onSuccess: (note) => qc.setQueryData<ItemNote | null>(keys.itemNote(itemId), note),
+  });
+}
+
+/** Persist the reading position and keep the cached item in sync. */
+export function useSetLastPage(itemId: number) {
+  const qc = useQueryClient();
+  return (page: number) =>
+    api.setLastPage(itemId, page).then(() =>
+      qc.setQueryData<Item>(keys.item(itemId), (old) => (old ? { ...old, lastPage: page } : old)),
+    );
+}
