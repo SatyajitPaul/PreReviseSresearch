@@ -337,7 +337,7 @@ pub async fn get_project_readiness(
     })?;
     blocking(move || {
         let (word_count, undef_refs, missing_figs) = hub::scan_tex_readiness(&dir);
-        let snap_count = snapshots::list_snapshots(&dir).map_or(0, Vec::len);
+        let snap_count = snapshots::list_snapshots(&dir).map_or(0, |v| v.len());
         Ok(hub::build_readiness(
             ai_score,
             &papers,
