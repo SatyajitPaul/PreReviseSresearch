@@ -8,7 +8,7 @@ import { toast } from "@/components/toast";
 import { api, errorMessage } from "@/lib/ipc";
 import { keys, useLibrary, useSaveSettings, useSettings } from "@/lib/queries";
 import type { Settings } from "@/lib/types";
-import { appVersion, checkForUpdate, releasesUrl, useUpdater } from "@/lib/updater";
+import { appVersion, checkForUpdate, clearDismissed, releasesUrl, useUpdater } from "@/lib/updater";
 
 export function SettingsPage() {
   const { data: settings } = useSettings();
@@ -136,6 +136,7 @@ function AboutUpdates() {
   const phase = useUpdater((s) => s.phase);
   const update = useUpdater((s) => s.update);
   const error = useUpdater((s) => s.error);
+  const errorKind = useUpdater((s) => s.errorKind);
   const lastChecked = useUpdater((s) => s.lastChecked);
   // Only report "up to date" after a check the user started on this screen.
   const [checkedHere, setCheckedHere] = useState(false);
@@ -147,7 +148,7 @@ function AboutUpdates() {
   async function onCheck() {
     setCheckedHere(true);
     // A dismissed version should show again when the user asks explicitly.
-    useUpdater.setState({ dismissed: null });
+    clearDismissed();
     await checkForUpdate().catch(() => {});
   }
 
@@ -155,7 +156,15 @@ function AboutUpdates() {
   let status: React.ReactNode = null;
   if (checking) status = <span className="text-muted">Checking for updates…</span>;
   else if (phase === "error" && error)
-    status = <span className="text-danger">Couldn't check for updates: {error}</span>;
+    status = (
+      <span className="text-danger">
+        {errorKind === "install"
+          ? `The update couldn't be installed: ${error}`
+          : `Couldn't check for updates: ${error}`}
+      </span>
+    );
+  else if (phase === "downloading" || phase === "installing")
+    status = <span className="text-muted">Installing the update…</span>;
   else if (update)
     status = (
       <span className="text-accent">

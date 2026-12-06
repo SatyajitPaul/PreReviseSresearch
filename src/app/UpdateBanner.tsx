@@ -1,19 +1,21 @@
 import { ChevronRight, Download, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button } from "@/components/ui";
 import { toast } from "@/components/toast";
-import { dismissUpdate, installUpdate, startAutoCheck, useUpdater } from "@/lib/updater";
+import { dismissUpdate, installUpdate, useUpdater } from "@/lib/updater";
 
-/** Floating card (bottom-left, next to the rail) announcing an available update. */
-export function UpdateBanner() {
+/**
+ * Floating bottom-left card announcing an available update. Mounted once at the app root,
+ * so it also shows on the Welcome screen; `besideRail` shifts it right of the Shell's rail.
+ */
+export function UpdateBanner({ besideRail = false }: { besideRail?: boolean }) {
   const update = useUpdater((s) => s.update);
   const phase = useUpdater((s) => s.phase);
   const progress = useUpdater((s) => s.progress);
   const error = useUpdater((s) => s.error);
+  const errorKind = useUpdater((s) => s.errorKind);
   const dismissed = useUpdater((s) => s.dismissed);
   const [open, setOpen] = useState(false);
-
-  useEffect(() => startAutoCheck(), []);
 
   const busy = phase === "downloading" || phase === "installing";
   const visible = !!update && (busy || update.version !== dismissed);
@@ -37,7 +39,7 @@ export function UpdateBanner() {
       onKeyDown={(e) => {
         if (e.key === "Escape" && !busy) dismissUpdate();
       }}
-      className="fixed bottom-3 left-[78px] z-40 w-80 rounded-xl border border-line bg-panel p-3 shadow-lg"
+      className={`fixed bottom-3 z-40 ${besideRail ? "left-[78px]" : "left-3"} w-80 rounded-xl border border-line bg-panel p-3 shadow-lg`}
     >
       <div className="flex items-start gap-2.5">
         <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-accent-soft text-accent">
@@ -81,8 +83,8 @@ export function UpdateBanner() {
       {busy ? (
         <div className="mt-3">
           <div className="mb-1 flex justify-between text-[11px] text-muted">
-            <span>{phase === "installing" ? "Installing…" : "Downloading…"}</span>
-            {progress !== null && <span>{progress}%</span>}
+            <span>{phase === "installing" ? "Saving your work and installing…" : "Downloading…"}</span>
+            {progress !== null && phase === "downloading" && <span>{progress}%</span>}
           </div>
           <div
             className="h-1.5 overflow-hidden rounded-full bg-sunken"
@@ -100,11 +102,19 @@ export function UpdateBanner() {
               style={progress === null ? undefined : { width: `${progress}%` }}
             />
           </div>
+          <div className="mt-1.5 text-[11px] text-muted">
+            Keep working. Your edits are saved automatically before the app restarts.
+          </div>
         </div>
       ) : (
         <>
           {phase === "error" && error && (
-            <div className="mt-2 text-[11px] text-danger">{error}</div>
+            <div className="mt-2 text-[11px] text-danger">
+              {errorKind === "install"
+                ? "The update couldn't be installed: "
+                : "Couldn't check for updates: "}
+              {error}
+            </div>
           )}
           <div className="mt-3 flex justify-end gap-2">
             <Button size="sm" variant="ghost" onClick={dismissUpdate}>

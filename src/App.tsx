@@ -3,6 +3,8 @@ import { HashRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Toaster } from "@/components/toast";
 import { useLibrary, useSettings } from "@/lib/queries";
 import { Shell } from "@/app/Shell";
+import { UpdateBanner } from "@/app/UpdateBanner";
+import { startAutoCheck } from "@/lib/updater";
 import { Welcome } from "@/features/welcome/Welcome";
 import { LibraryPage } from "@/features/library/LibraryPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
@@ -44,6 +46,9 @@ function useTheme() {
 export default function App() {
   useTheme();
   const { data: library, isLoading } = useLibrary();
+
+  // Update checks run app-wide, including on the Welcome screen.
+  useEffect(() => startAutoCheck(), []);
 
   if (isLoading) return null;
 
@@ -89,6 +94,7 @@ export default function App() {
       ) : (
         <Welcome />
       )}
+      <UpdateBanner besideRail={!!library} />
       <Toaster />
     </>
   );
