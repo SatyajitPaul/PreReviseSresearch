@@ -15,8 +15,13 @@ import { fileURLToPath } from "node:url";
 const VERSION = "0.17.0";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
+// Target triple: explicit argument, else the triple Tauri is building for (it sets
+// TAURI_ENV_TARGET_TRIPLE for before-build commands, so `tauri build --target x` fetches x),
+// else the rustc host triple.
+const argTriple = process.argv.slice(2).find((a) => !a.startsWith("--"));
 const triple =
-  process.argv[2] ??
+  argTriple ??
+  process.env.TAURI_ENV_TARGET_TRIPLE ??
   /host: (\S+)/.exec(execFileSync("rustc", ["-vV"], { cwd: root, encoding: "utf8" }))[1];
 
 const isWin = triple.includes("windows");
@@ -42,8 +47,11 @@ const tmp = mkdtempSync(join(tmpdir(), "tectonic-"));
 const archive = join(tmp, asset);
 await pipeline(Readable.fromWeb(res.body), createWriteStream(archive));
 
-// bsdtar (macOS, Windows 10+) extracts both .tar.gz and .zip.
-execFileSync("tar", ["-xf", archive, "-C", tmp]);
+// bsdtar (macOS, Windows 10+) extracts both .tar.gz and .zip. On Windows, call the system bsdtar
+// explicitly: Git's GNU tar may come first on PATH and can't extract .zip.
+const tar =
+  process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
+execFileSync(tar, ["-xf", archive, "-C", tmp]);
 mkdirSync(outDir, { recursive: true });
 renameSync(join(tmp, `tectonic${ext}`), outFile);
 if (!isWin) chmodSync(outFile, 0o755);

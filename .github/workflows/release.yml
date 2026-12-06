@@ -23,6 +23,8 @@ jobs:
   create-release:
     name: Create draft release
     needs: check
+    # workflow_dispatch can run from any branch; only main/master may publish the "latest" release.
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     outputs:
       release_id: ${{ steps.release.outputs.release_id }}
@@ -50,9 +52,9 @@ jobs:
           echo "Version: $version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      # Body layout: change list, then a line with only "---", then install instructions.
+      # The publish job uses the part before "---" as the updater's "What's new" notes.
       - name: Write release notes
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
         run: |
           notes="$RUNNER_TEMP/release-notes.md"
           prev="$(git describe --tags --abbrev=0 --match 'v*' HEAD 2>/dev/null || true)"
@@ -64,6 +66,8 @@ jobs:
             else
               git log -n 30 --no-merges --pretty='- %s (%h)'
             fi
+            echo
+            echo "---"
             echo
             cat <<'EOF'
           ## Download
@@ -83,7 +87,11 @@ jobs:
           } > "$notes"
           cat "$notes"
 
-      - name: Create draft release
+      # Idempotent: a draft for this tag (from an earlier attempt of this run) is reused, so
+      # "Re-run all jobs" works. Drafts left by older failed runs are deleted here rather than
+      # right after a failure, so "Re-run failed jobs" still finds its draft and the assets
+      # the successful matrix jobs already uploaded.
+      - name: Create or reuse the draft release
         id: release
         uses: actions/github-script@v7
         env:
@@ -91,19 +99,46 @@ jobs:
         with:
           script: |
             const fs = require("fs");
-            const version = process.env.VERSION;
+            const { owner, repo } = context.repo;
+            const tag = `v${process.env.VERSION}`;
+            const name = `PreReviseResearch v${process.env.VERSION}`;
             const body = fs.readFileSync(`${process.env.RUNNER_TEMP}/release-notes.md`, "utf8");
-            const { data } = await github.rest.repos.createRelease({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              tag_name: `v${version}`,
-              target_commitish: context.sha,
-              name: `PreReviseResearch v${version}`,
-              body,
-              draft: true,
-              prerelease: false,
-            });
-            core.setOutput("release_id", String(data.id));
+            const releases = await github.paginate(github.rest.repos.listReleases, { owner, repo, per_page: 100 });
+
+            const same = releases.filter((r) => r.tag_name === tag);
+            if (same.some((r) => !r.draft)) {
+              core.setFailed(`${tag} is already published. Push a new commit to release again.`);
+              return;
+            }
+            // Oldest draft for this tag wins; extra ones (should not exist) are removed.
+            same.sort((x, y) => x.id - y.id);
+            for (const extra of same.slice(1)) {
+              await github.rest.repos.deleteRelease({ owner, repo, release_id: extra.id });
+            }
+
+            // Drafts from older runs that never got published.
+            for (const r of releases) {
+              if (r.draft && r.tag_name !== tag && (r.name ?? "").startsWith("PreReviseResearch v")) {
+                core.info(`Deleting stale draft ${r.name} (${r.id})`);
+                await github.rest.repos.deleteRelease({ owner, repo, release_id: r.id });
+              }
+            }
+
+            let id;
+            if (same.length > 0) {
+              id = same[0].id;
+              await github.rest.repos.updateRelease({
+                owner, repo, release_id: id, name, body, target_commitish: context.sha, draft: true,
+              });
+              core.info(`Reusing draft ${tag} (${id})`);
+            } else {
+              const { data } = await github.rest.repos.createRelease({
+                owner, repo, tag_name: tag, target_commitish: context.sha, name, body, draft: true, prerelease: false,
+              });
+              id = data.id;
+              core.info(`Created draft ${tag} (${id})`);
+            }
+            core.setOutput("release_id", String(id));
 
   build:
     name: Build ${{ matrix.target }}
@@ -213,13 +248,87 @@ jobs:
           releaseId: ${{ needs.create-release.outputs.release_id }}
           tauriScript: pnpm tauri
           args: --target ${{ matrix.target }}
-          includeUpdaterJson: true
+          # Off on purpose: three parallel jobs would race on latest.json. The publish job
+          # builds latest.json from the uploaded assets instead.
+          includeUpdaterJson: false
 
   publish:
     name: Publish release
     needs: [create-release, build]
     runs-on: ubuntu-latest
     steps:
+      # Build latest.json from the release's assets (each updater bundle next to its .sig),
+      # replace the asset, and refuse to publish unless all three platforms are present.
+      - name: Write latest.json
+        uses: actions/github-script@v7
+        env:
+          RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
+          VERSION: ${{ needs.create-release.outputs.version }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const release_id = Number(process.env.RELEASE_ID);
+            const version = process.env.VERSION;
+            const tag = `v${version}`;
+            const { data: release } = await github.rest.repos.getRelease({ owner, repo, release_id });
+            const assets = await github.paginate(github.rest.repos.listReleaseAssets, { owner, repo, release_id, per_page: 100 });
+            const byName = new Map(assets.map((a) => [a.name, a]));
+
+            // With createUpdaterArtifacts: true, Tauri 2 signs the .app.tar.gz (macOS) and the NSIS
+            // -setup.exe (Windows) directly. tauri-action puts the arch into the macOS archive name.
+            const isArm = (n) => /(aarch64|arm64)/i.test(n);
+            const isX64 = (n) => /(x86_64|x64|amd64)/i.test(n);
+            const wanted = {
+              "darwin-aarch64": (n) => n.endsWith(".app.tar.gz") && isArm(n),
+              "darwin-x86_64": (n) => n.endsWith(".app.tar.gz") && isX64(n) && !isArm(n),
+              "windows-x86_64": (n) => (n.endsWith("-setup.exe") || n.endsWith(".nsis.zip")) && isX64(n),
+            };
+
+            const platforms = {};
+            const problems = [];
+            for (const [platform, matches] of Object.entries(wanted)) {
+              const found = assets.filter((a) => matches(a.name) && byName.has(`${a.name}.sig`));
+              // Prefer the installer itself over a legacy .nsis.zip if both exist.
+              found.sort((x, y) => Number(y.name.endsWith("-setup.exe")) - Number(x.name.endsWith("-setup.exe")));
+              if (found.length === 0) {
+                problems.push(`${platform}: no signed updater bundle (build failed or .sig missing)`);
+                continue;
+              }
+              const bundle = found[0];
+              const sigAsset = byName.get(`${bundle.name}.sig`);
+              const res = await github.request("GET /repos/{owner}/{repo}/releases/assets/{asset_id}", {
+                owner, repo, asset_id: sigAsset.id, headers: { accept: "application/octet-stream" },
+              });
+              const signature = Buffer.from(res.data).toString("utf8").trim();
+              if (!signature) problems.push(`${platform}: ${sigAsset.name} is empty`);
+              platforms[platform] = {
+                signature,
+                // The URL after publishing (a draft's download URL uses an "untagged-" path).
+                url: `https://github.com/${owner}/${repo}/releases/download/${tag}/${encodeURIComponent(bundle.name)}`,
+              };
+              core.info(`${platform}: ${bundle.name}`);
+            }
+            if (problems.length > 0) {
+              core.setFailed(`Not publishing, latest.json would be incomplete:\n${problems.join("\n")}`);
+              return;
+            }
+
+            // "What's new" = the change list only (the part of the body before the "---" line).
+            const notes = (release.body ?? "")
+              .split(/\r?\n---\r?\n/)[0]
+              .replace(/^## What's changed\s*/, "")
+              .trim();
+            const latest = { version, notes, pub_date: new Date().toISOString(), platforms };
+            const text = `${JSON.stringify(latest, null, 2)}\n`;
+            core.info(text);
+
+            const old = byName.get("latest.json");
+            if (old) await github.rest.repos.deleteReleaseAsset({ owner, repo, asset_id: old.id });
+            await github.rest.repos.uploadReleaseAsset({
+              owner, repo, release_id, name: "latest.json", data: text,
+              headers: { "content-type": "application/json", "content-length": Buffer.byteLength(text) },
+            });
+
       - name: Publish and mark as latest
         uses: actions/github-script@v7
         env:
@@ -232,22 +341,4 @@ jobs:
               release_id: Number(process.env.RELEASE_ID),
               draft: false,
               make_latest: "true",
-            });
-
-  # If any build fails, remove the half-filled draft so it doesn't pile up.
-  cleanup:
-    name: Delete draft after a failed build
-    needs: [create-release, build]
-    if: failure() && needs.create-release.result == 'success'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/github-script@v7
-        env:
-          RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
-        with:
-          script: |
-            await github.rest.repos.deleteRelease({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              release_id: Number(process.env.RELEASE_ID),
             });

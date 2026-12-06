@@ -13,6 +13,13 @@ on:
 permissions:
   contents: read
 
+# A pull request and a push to its branch share one group, so the older run is cancelled.
+# github.workflow is "Release" when release.yml calls this, so release checks get their own group
+# (release.yml already serialises its runs, so they never cancel each other).
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
 jobs:
   frontend:
     name: Frontend (typecheck, tests, build)
