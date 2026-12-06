@@ -1566,3 +1566,97 @@ fn stage_snapshot_then_restore_in_a_library_project() {
     assert!(!dir.join("response-notes.tex").exists());
     assert!(dir.join("main.tex").is_file());
 }
+
+// ======================================================================
+// phase 2: end-to-end smoke flow and frontend-driven edge cases
+// ======================================================================
+
+/// The frontend's "+ Comment" button sends a draft with empty text.
+#[test]
+fn add_comments_accepts_an_empty_draft_and_letter_still_renders() {
+    let (_t, lib) = setup();
+    let p = project(&lib, "Blank Comment");
+    let r = lib.create_review_round(p.id, None, None).unwrap();
+    let added = lib.add_review_comments(r.id, vec![d("Reviewer 1", "")]).unwrap();
+    assert_eq!(added.len(), 1);
+    assert_eq!(added[0].text, "");
+    let rel = lib.generate_response_letter(r.id).unwrap();
+    let tex = read(&pdir(&lib, &p), &rel);
+    assert!(tex.contains("\\begin{reviewercomment}\n\n\\end{reviewercomment}"), "{tex}");
+}
+
+/// One full tracker flow through the Library API, the way the IPC commands drive it:
+/// project -> stage change -> round -> split + add -> respond/link -> letter ->
+/// compile with a main file override -> snapshot -> diff -> restore.
+#[test]
+fn smoke_full_tracker_flow() {
+    let (_t, lib) = setup();
+    let p = project(&lib, "Smoke Paper");
+    let dir = pdir(&lib, &p);
+
+    // Stage change (the IPC command uses apply_stage_change + snapshot outside the lock).
+    let (moved, snap) = lib.apply_stage_change(p.id, "submitted", "ID 1234").unwrap();
+    assert_eq!(moved.stage, "submitted");
+    let (snap_dir, msg) = snap.expect("stage changed, so a snapshot is due");
+    assert_eq!(snap_dir, dir);
+    let submitted = snapshot(&snap_dir, &msg).unwrap();
+    assert_eq!(submitted.message, "Stage: Submitted\n\nID 1234");
+    assert!(lib.apply_stage_change(p.id, "submitted", "").unwrap().1.is_none());
+
+    // Reviews arrive.
+    lib.set_project_stage(p.id, "revise", "").unwrap();
+    let r = lib.create_review_round(p.id, Some("2027-01-05".into()), Some("2027-02-05".into())).unwrap();
+    let text = "Reviewer #1: Good paper.\n1. Explain $x_1$ & cite more.\n2. Fix Fig. 2.\n\nReviewer #2:\n(1) 50% of claims lack evidence.\n";
+    let drafts = split_review_text(text);
+    assert_eq!(drafts.len(), 4);
+    let comments = lib.add_review_comments(r.id, drafts).unwrap();
+    assert_eq!(comments.len(), 4);
+
+    let mut u = update_of(&comments[1]);
+    u.status = "addressed".into();
+    u.response = r"Added a definition of $x_1$ and \cite{smith}.".into();
+    u.linked_file = Some("main.tex".into());
+    u.linked_line = Some(3);
+    lib.update_review_comment(u).unwrap();
+    let card = lib.list_tracker_cards().unwrap().into_iter().find(|c| c.project.id == p.id).unwrap();
+    assert_eq!((card.open_comments, card.total_comments, card.latest_round_no), (3, 4, Some(1)));
+    let alerts = lib.upcoming_deadlines(7, date("2027-02-01")).unwrap();
+    assert_eq!(alerts.len(), 1);
+    assert_eq!((alerts[0].kind.as_str(), alerts[0].days_left), ("review_due", 4));
+
+    // Letter, compiled in place from its subdirectory (same path as compile_project's mainFile).
+    let rel = lib.generate_response_letter(r.id).unwrap();
+    assert_eq!(rel, "reviews/round-1/response.tex");
+    let tex = read(&dir, &rel);
+    assert!(tex.contains(
+        r"\textbf{Response.} Added a definition of $x_1$ and \cite{smith}. (See \texttt{main.tex}, line 3.)"
+    ));
+    assert!(tex.contains(r"Explain \$x\_1\$ \& cite more."));
+    assert!(tex.contains(r"\subsection*{Reviewer 2}"));
+    assert!(crate::projects::safe_join(&dir, &rel).is_ok());
+    assert!(crate::projects::safe_join(&dir, "../other/main.tex").is_err());
+    if crate::projects::compile::tectonic_path().is_some() {
+        let res = crate::projects::compile::compile(&dir, &rel, false, |_| {}).unwrap();
+        assert!(res.success, "{}", res.output);
+        assert_eq!(PathBuf::from(res.pdf_path.unwrap()), dir.join("build/response.pdf"));
+    } else {
+        eprintln!("tectonic not found; skipping the compile step");
+    }
+
+    // Snapshot, diff against the submitted version, restore.
+    let revised = snapshot(&dir, "Revised").unwrap();
+    let diffs = diff_snapshots(&dir, &submitted.id, Some(&revised.id)).unwrap();
+    let paths: Vec<&str> = diffs.iter().map(|f| f.path.as_str()).collect();
+    assert!(paths.contains(&"reviews/round-1/response.tex"), "{paths:?}");
+    assert!(paths.iter().all(|p| !p.starts_with("build/")), "build output must not be snapshotted: {paths:?}");
+
+    restore_snapshot(&dir, &submitted.id).unwrap();
+    assert!(!dir.join(&rel).exists(), "letter created after the submitted snapshot is removed");
+    assert!(dir.join("main.tex").is_file());
+    assert!(dir.join("build/response.pdf").is_file() || crate::projects::compile::tectonic_path().is_none());
+    // The DB side is untouched by a file restore: the comments and the round remain.
+    assert_eq!(lib.list_review_comments(r.id).unwrap().len(), 4);
+    // And the letter can simply be regenerated.
+    assert_eq!(lib.generate_response_letter(r.id).unwrap(), rel);
+    assert_eq!(messages(&dir)[0], format!("Restored snapshot {}", submitted.short_id));
+}
