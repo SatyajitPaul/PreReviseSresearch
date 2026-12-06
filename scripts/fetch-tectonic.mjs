@@ -5,7 +5,7 @@
 //   pnpm fetch:tectonic                 # host triple (from rustc)
 //   pnpm fetch:tectonic x86_64-pc-windows-msvc
 import { execFileSync } from "node:child_process";
-import { createWriteStream, existsSync, mkdirSync, mkdtempSync, renameSync, chmodSync, rmSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, mkdtempSync, copyFileSync, chmodSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { Readable } from "node:stream";
@@ -53,7 +53,9 @@ const tar =
   process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
 execFileSync(tar, ["-xf", archive, "-C", tmp]);
 mkdirSync(outDir, { recursive: true });
-renameSync(join(tmp, `tectonic${ext}`), outFile);
+// Copy, not rename: on GitHub's Windows runners the temp dir (C:) and the checkout (D:) are
+// different drives, and rename can't cross drives (EXDEV).
+copyFileSync(join(tmp, `tectonic${ext}`), outFile);
 if (!isWin) chmodSync(outFile, 0o755);
 rmSync(tmp, { recursive: true, force: true });
 console.log(`✓ ${outFile}`);
