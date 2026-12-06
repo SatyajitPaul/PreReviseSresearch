@@ -1,6 +1,16 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AddResult,
+  CommentDraft,
+  DeadlineAlert,
+  FileDiff,
+  ReviewComment,
+  ReviewCommentUpdate,
+  ReviewRound,
+  Snapshot,
+  Stage,
+  StageEvent,
+  TrackerCard,
   Annotation,
   AnnotationInput,
   ItemNote,
@@ -117,8 +127,9 @@ export const api = {
     invoke<void>("delete_project_entry", { id, path }),
   importIntoProject: (id: number, source: string, destDir: string) =>
     invoke<string>("import_into_project", { id, source, destDir }),
-  compileProject: (id: number, quick = false) =>
-    invoke<CompileResponse>("compile_project", { id, quick }),
+  /** `mainFile` (project-relative) overrides the project's main file for this compile only. */
+  compileProject: (id: number, quick = false, mainFile?: string) =>
+    invoke<CompileResponse>("compile_project", { id, quick, mainFile: mainFile ?? null }),
   importProjectBib: (id: number, path: string) =>
     invoke<ImportSummary>("import_project_bib", { id, path }),
   synctexForward: (id: number, path: string, line: number) =>
@@ -126,6 +137,43 @@ export const api = {
   synctexInverse: (id: number, page: number, x: number, y: number) =>
     invoke<SourceHit | null>("synctex_inverse", { id, page, x, y }),
   tectonicAvailable: () => invoke<boolean>("tectonic_available"),
+
+  // ---- M7 tracker (contract: docs/contracts/m7-tracker.md) ----
+  listTrackerCards: () => invoke<TrackerCard[]>("list_tracker_cards"),
+  setProjectStage: (id: number, stage: Stage, note = "") =>
+    invoke<Project>("set_project_stage", { id, stage, note }),
+  listStageHistory: (projectId: number) =>
+    invoke<StageEvent[]>("list_stage_history", { projectId }),
+  listReviewRounds: (projectId: number) =>
+    invoke<ReviewRound[]>("list_review_rounds", { projectId }),
+  createReviewRound: (projectId: number, receivedAt: string | null = null, dueAt: string | null = null) =>
+    invoke<ReviewRound>("create_review_round", { projectId, receivedAt, dueAt }),
+  updateReviewRound: (id: number, receivedAt: string | null, dueAt: string | null, decision: string) =>
+    invoke<ReviewRound>("update_review_round", { id, receivedAt, dueAt, decision }),
+  deleteReviewRound: (id: number) => invoke<void>("delete_review_round", { id }),
+  listReviewComments: (roundId: number) =>
+    invoke<ReviewComment[]>("list_review_comments", { roundId }),
+  splitReviewText: (text: string) => invoke<CommentDraft[]>("split_review_text", { text }),
+  addReviewComments: (roundId: number, drafts: CommentDraft[]) =>
+    invoke<ReviewComment[]>("add_review_comments", { roundId, drafts }),
+  updateReviewComment: (update: ReviewCommentUpdate) =>
+    invoke<ReviewComment>("update_review_comment", { update }),
+  deleteReviewComment: (id: number) => invoke<void>("delete_review_comment", { id }),
+  reorderReviewComments: (roundId: number, ids: number[]) =>
+    invoke<void>("reorder_review_comments", { roundId, ids }),
+  /** Returns the project-relative path of the generated `.tex`. */
+  generateResponseLetter: (roundId: number) =>
+    invoke<string>("generate_response_letter", { roundId }),
+  upcomingDeadlines: (withinDays: number) =>
+    invoke<DeadlineAlert[]>("upcoming_deadlines", { withinDays }),
+  snapshotProject: (projectId: number, message: string) =>
+    invoke<Snapshot>("snapshot_project", { projectId, message }),
+  listSnapshots: (projectId: number) => invoke<Snapshot[]>("list_snapshots", { projectId }),
+  /** `to = null` compares against the current working files. */
+  diffSnapshots: (projectId: number, from: string, to: string | null = null) =>
+    invoke<FileDiff[]>("diff_snapshots", { projectId, from, to }),
+  restoreSnapshot: (projectId: number, id: string) =>
+    invoke<Snapshot>("restore_snapshot", { projectId, id }),
 };
 
 export function errorMessage(e: unknown): string {

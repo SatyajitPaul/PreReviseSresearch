@@ -220,3 +220,99 @@ export interface ItemNote {
   body: string;
   modifiedAt: string;
 }
+
+// ---- M7 tracker (contract: docs/contracts/m7-tracker.md) ----
+
+export type Stage =
+  | "idea"
+  | "drafting"
+  | "internal_review"
+  | "submitted"
+  | "under_review"
+  | "revise"
+  | "resubmitted"
+  | "accepted"
+  | "rejected";
+
+export interface StageEvent {
+  id: number;
+  projectId: number;
+  stage: Stage;
+  /** RFC 3339 UTC */
+  at: string;
+  note: string;
+}
+
+export interface TrackerCard {
+  project: Project;
+  openComments: number;
+  totalComments: number;
+  latestRoundNo: number | null;
+  latestRoundDueAt: string | null;
+}
+
+export interface ReviewRound {
+  id: number;
+  projectId: number;
+  roundNo: number;
+  /** YYYY-MM-DD */
+  receivedAt: string | null;
+  /** YYYY-MM-DD */
+  dueAt: string | null;
+  decision: string;
+  total: number;
+  addressed: number;
+}
+
+export type CommentStatus = "open" | "addressed" | "rebutted";
+
+export interface ReviewComment {
+  id: number;
+  roundId: number;
+  position: number;
+  reviewer: string;
+  text: string;
+  status: CommentStatus;
+  /** LaTeX, inserted raw into the response letter */
+  response: string;
+  linkedFile: string | null;
+  linkedLine: number | null;
+}
+
+export type ReviewCommentUpdate = Omit<ReviewComment, "roundId" | "position">;
+
+export interface CommentDraft {
+  reviewer: string;
+  text: string;
+}
+
+export interface DeadlineAlert {
+  projectId: number;
+  projectTitle: string;
+  kind: "deadline" | "review_due";
+  roundNo: number | null;
+  /** YYYY-MM-DD */
+  due: string;
+  daysLeft: number;
+}
+
+export interface Snapshot {
+  id: string;
+  shortId: string;
+  message: string;
+  at: string;
+}
+
+export interface DiffLine {
+  kind: "hunk" | "context" | "add" | "del";
+  oldLine: number | null;
+  newLine: number | null;
+  text: string;
+}
+
+export interface FileDiff {
+  path: string;
+  status: "added" | "deleted" | "modified" | "renamed";
+  binary: boolean;
+  lines: DiffLine[];
+}
