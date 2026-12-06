@@ -4,7 +4,6 @@ import { AlertCircle, Loader2, PenLine, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button, Dialog } from "@/components/ui";
-import { toast } from "@/components/toast";
 import { api, errorMessage } from "@/lib/ipc";
 import { keys } from "@/lib/queries";
 import type { CompileResponse, Project, ReviewRound } from "@/lib/types";
@@ -64,20 +63,8 @@ export default function LetterDialog({
     navigate(`/write/${project.id}?${q}`);
   };
 
-  const onInverse = useCallback(
-    async (page: number, x: number, y: number) => {
-      try {
-        const hit = await api.synctexInverse(project.id, page, x, y);
-        if (hit) {
-          const q = new URLSearchParams({ file: hit.path, line: String(hit.line) });
-          navigate(`/write/${project.id}?${q}`);
-        }
-      } catch (e) {
-        toast.info(errorMessage(e));
-      }
-    },
-    [navigate, project.id],
-  );
+  // No SyncTeX here: it resolves against the project's main file, not the letter.
+  const noInverse = useCallback(() => {}, []);
 
   const busy = state.phase === "generating" || state.phase === "compiling";
   const result = state.phase === "done" ? state.result : null;
@@ -133,7 +120,7 @@ export default function LetterDialog({
             pdfPath={result?.pdfPath ?? null}
             version={version}
             syncTarget={null}
-            onInverse={onInverse}
+            onInverse={noInverse}
             compiling={busy}
           />
         </div>

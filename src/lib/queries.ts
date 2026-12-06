@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useRef } from "react";
 import { api } from "./ipc";
 import type {
   Annotation,
@@ -258,19 +259,50 @@ export function useCreateReviewRound(projectId: number) {
   });
 }
 
+export type RoundPatch = Partial<Pick<ReviewRound, "receivedAt" | "dueAt" | "decision">>;
+
+/**
+ * Returns `save(id, patch)`. The patch is applied to the cache at once, and saves run one after
+ * another, each sending the *latest cached* round, so a slow earlier save can never win over a
+ * newer edit (date inputs fire on every segment). Rejects on failure after re-syncing.
+ */
 export function useUpdateReviewRound(projectId: number) {
   const qc = useQueryClient();
   const invalidate = useInvalidateRounds(projectId);
-  return useMutation({
-    mutationFn: (r: Pick<ReviewRound, "id" | "receivedAt" | "dueAt" | "decision">) =>
-      api.updateReviewRound(r.id, r.receivedAt, r.dueAt, r.decision),
-    onSuccess: (r) => {
-      qc.setQueryData<ReviewRound[]>(keys.reviewRounds(projectId), (old) =>
-        old?.map((x) => (x.id === r.id ? r : x)),
-      );
-      return invalidate();
+  const chain = useRef<Promise<unknown>>(Promise.resolve());
+  const queued = useRef(0);
+  const invalidateRef = useRef(invalidate);
+  invalidateRef.current = invalidate;
+
+  return useCallback(
+    (id: number, patch: RoundPatch): Promise<void> => {
+      const key = keys.reviewRounds(projectId);
+      void qc.cancelQueries({ queryKey: key });
+      qc.setQueryData<ReviewRound[]>(key, (old) => old?.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+      queued.current++;
+      const run = async () => {
+        try {
+          const cur = qc.getQueryData<ReviewRound[]>(key)?.find((r) => r.id === id);
+          if (!cur) return;
+          const saved = await api.updateReviewRound(id, cur.receivedAt, cur.dueAt, cur.decision);
+          // Only the last queued save may write the server echo (later edits are still pending).
+          if (queued.current === 1) {
+            qc.setQueryData<ReviewRound[]>(key, (old) => old?.map((r) => (r.id === id ? saved : r)));
+          }
+        } catch (e) {
+          await qc.invalidateQueries({ queryKey: key });
+          throw e;
+        } finally {
+          queued.current--;
+          if (queued.current === 0) void invalidateRef.current();
+        }
+      };
+      const p = chain.current.then(run, run);
+      chain.current = p.catch(() => {});
+      return p;
     },
-  });
+    [projectId, qc],
+  );
 }
 
 export function useDeleteReviewRound(projectId: number) {
@@ -308,15 +340,31 @@ export function useUpdateReviewComment(projectId: number, roundId: number) {
   return useMutation({
     mutationFn: (u: ReviewCommentUpdate) => api.updateReviewComment(u),
     onMutate: async (u) => {
+      inFlightComment.set(u.id, (inFlightComment.get(u.id) ?? 0) + 1);
       await qc.cancelQueries({ queryKey: key });
       const prev = qc.getQueryData<ReviewComment[]>(key);
       qc.setQueryData<ReviewComment[]>(key, (old) => old?.map((c) => (c.id === u.id ? { ...c, ...u } : c)));
       return { prev };
     },
     onError: (_e, _u, ctx) => ctx?.prev && qc.setQueryData(key, ctx.prev),
-    onSuccess: () => rounds(),
+    onSuccess: (saved, u) => {
+      // The backend normalises reviewer / linkedFile / linkedLine: keep its copy, unless a newer
+      // update of the same comment is still in flight (its echo will land later).
+      if (inFlightComment.get(u.id) === 1) {
+        qc.setQueryData<ReviewComment[]>(key, (old) => old?.map((c) => (c.id === saved.id ? saved : c)));
+      }
+      return rounds();
+    },
+    onSettled: (_r, _e, u) => {
+      const n = (inFlightComment.get(u.id) ?? 1) - 1;
+      if (n > 0) inFlightComment.set(u.id, n);
+      else inFlightComment.delete(u.id);
+    },
   });
 }
+
+/** In-flight update count per comment id (see `useUpdateReviewComment`). */
+const inFlightComment = new Map<number, number>();
 
 export function useDeleteReviewComment(projectId: number, roundId: number) {
   const qc = useQueryClient();

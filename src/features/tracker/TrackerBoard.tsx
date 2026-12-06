@@ -17,6 +17,16 @@ type Drag = { id: number; offset: Pt; pos: Pt; width: number; over: Stage | null
 
 const DRAG_THRESHOLD = 5;
 
+/** Return keyboard focus to a card after a popover closes (it may have moved column). */
+function refocus(projectId: number) {
+  requestAnimationFrame(() => {
+    // Don't steal focus from something the user clicked to dismiss the popover.
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    document.querySelector<HTMLElement>(`[data-card-id="${projectId}"]`)?.focus();
+  });
+}
+
 export default function TrackerBoard() {
   const { data: cards = [], isLoading } = useTrackerCards();
   const setStage = useSetProjectStage();
@@ -46,10 +56,11 @@ export default function TrackerBoard() {
     if (!pending) return;
     const { card, stage } = pending;
     setPending(null);
+    refocus(card.project.id);
     setStage.mutate(
       { id: card.project.id, stage, note },
       {
-        onSuccess: () => toast.success(`Moved to ${stageLabel(stage)}. Snapshot saved`),
+        onSuccess: () => toast.success(`Moved to ${stageLabel(stage)}`),
         onError: (e) => toast.error(errorMessage(e)),
       },
     );
@@ -226,7 +237,10 @@ export default function TrackerBoard() {
             </>
           }
           onSave={commit}
-          onCancel={() => setPending(null)}
+          onCancel={() => {
+            refocus(pending.card.project.id);
+            setPending(null);
+          }}
         />
       )}
 
@@ -246,9 +260,13 @@ export default function TrackerBoard() {
           onPick={(s) => {
             const { card, at } = menu;
             setMenu(null);
-            requestMove(card, s as Stage, at);
+            if (card.project.stage === s) refocus(card.project.id);
+            else requestMove(card, s as Stage, at);
           }}
-          onClose={() => setMenu(null)}
+          onClose={() => {
+            refocus(menu.card.project.id);
+            setMenu(null);
+          }}
         />
       )}
     </div>
@@ -295,6 +313,7 @@ const Column = memo(function Column({
           <div
             key={c.project.id}
             role="button"
+            data-card-id={c.project.id}
             tabIndex={0}
             aria-label={`${c.project.title}, ${stageLabel(c.project.stage)}. Enter to open, M to move`}
             onPointerDown={(e) => onPointerDown(e, c)}

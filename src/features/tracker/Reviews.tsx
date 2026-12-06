@@ -30,6 +30,7 @@ import {
   useUpdateReviewRound,
   useAddReviewComments,
 } from "@/lib/queries";
+import type { RoundPatch } from "@/lib/queries";
 import type { CommentStatus, Project, ReviewComment, ReviewRound } from "@/lib/types";
 import { formatPlainDate } from "./dates";
 import { pendingFlushes } from "./autosave";
@@ -133,8 +134,9 @@ function RoundPanel({ project, round }: { project: Project; round: ReviewRound }
 
   useEffect(() => setDecision(round.decision), [round.decision]);
 
-  const saveRound = (patch: Partial<Pick<ReviewRound, "receivedAt" | "dueAt" | "decision">>) =>
-    updateRound.mutate({ ...round, ...patch }, { onError: (e) => toast.error(errorMessage(e)) });
+  // Serialised and built from the latest cached round (see useUpdateReviewRound).
+  const saveRound = (patch: RoundPatch) =>
+    void updateRound(round.id, patch).catch((e) => toast.error(errorMessage(e)));
 
   const removeRound = () => {
     if (
@@ -452,6 +454,36 @@ const CommentCard = memo(function CommentCard({
   const responseRef = useRef(response);
   responseRef.current = response;
   const timer = useRef<number | null>(null);
+  const escaped = useRef(false);
+  const textRef = useRef(text);
+  textRef.current = text;
+  const delRef = useRef(del);
+  delRef.current = del;
+
+  /** A blank comment ("+ Comment") that's still empty when editing ends is removed. */
+  const dropped = useRef(false);
+  const dropIfBlank = useCallback(() => {
+    if (dropped.current) return true;
+    if (latest.current.text === "" && !textRef.current.trim()) {
+      dropped.current = true;
+      delRef.current.mutate(latest.current.id, { onError: (e) => toast.error(errorMessage(e)) });
+      return true;
+    }
+    return false;
+  }, []);
+
+  // Also when the card closes mid-edit (navigation, filter). The deferred check copes with
+  // StrictMode's mount, unmount, mount sequence without deleting.
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      setTimeout(() => {
+        if (!mounted.current) dropIfBlank();
+      }, 0);
+    };
+  }, [dropIfBlank]);
 
   useEffect(() => setReviewer(comment.reviewer), [comment.reviewer]);
   useEffect(() => {
@@ -613,14 +645,22 @@ const CommentCard = memo(function CommentCard({
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Escape") {
+                  // The textarea unmounts and may still fire blur: don't save from there.
+                  escaped.current = true;
                   setText(comment.text);
                   setEditingText(false);
+                  dropIfBlank();
                 } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                   e.currentTarget.blur();
                 }
               }}
+              onFocus={() => {
+                escaped.current = false;
+              }}
               onBlur={() => {
+                if (escaped.current) return;
                 setEditingText(false);
+                if (dropIfBlank()) return;
                 if (text.trim() !== comment.text) void save({ text: text.trim() });
               }}
               rows={Math.min(12, Math.max(3, text.split("\n").length + 1))}
@@ -778,7 +818,12 @@ function LinkEditor({
       className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-sunken/50 p-2"
       onKeyDown={(e) => {
         if (e.key === "Escape") onClose();
-        if (e.key === "Enter") submit();
+        // Only from the fields: Enter on "Remove link" / Cancel must keep its own action.
+        const t = e.target as HTMLElement;
+        if (e.key === "Enter" && (t.tagName === "SELECT" || t.tagName === "INPUT")) {
+          e.preventDefault();
+          submit();
+        }
       }}
     >
       <Select value={path} onChange={(e) => setPath(e.target.value)} className="h-7 w-56 text-[12px]" aria-label="File">
