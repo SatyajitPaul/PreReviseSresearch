@@ -1,11 +1,14 @@
 import clsx from "clsx";
 import { useQueryClient } from "@tanstack/react-query";
-import { FileText, Loader2, PenLine, Plus, Trash2 } from "lucide-react";
+import { FileText, Github, Loader2, Lock, PenLine, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button, Dialog, EmptyState, Field, Input } from "@/components/ui";
 import { AiScoreBadge } from "@/components/AiDetectorPanel";
 import { toast } from "@/components/toast";
+import { GitHubSignInModal } from "@/features/collab/GitHubSignInModal";
+import { ImportFromGitHubModal } from "@/features/collab/ImportFromGitHubModal";
+import { SharedWithMeBanner } from "@/features/collab/SharedWithMeBanner";
 import { api, errorMessage } from "@/lib/ipc";
 import { relativeDate } from "@/lib/format";
 import { keys, useProjects, useTemplates } from "@/lib/queries";
@@ -17,6 +20,9 @@ export { STAGE_LABEL };
 export function ProjectsPage() {
   const { data: projects = [], isLoading } = useProjects();
   const [creating, setCreating] = useState(false);
+  const [importingGh, setImportingGh] = useState(false);
+  const [signingInGh, setSigningInGh] = useState(false);
+  const [authRefreshKey, setAuthRefreshKey] = useState(0);
   const navigate = useNavigate();
   const qc = useQueryClient();
 
@@ -40,10 +46,26 @@ export function ProjectsPage() {
               LaTeX papers with a live PDF preview, built from your library.
             </p>
           </div>
-          <Button variant="primary" onClick={() => setCreating(true)}>
-            <Plus size={14} /> New paper
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" onClick={() => setImportingGh(true)}>
+              <Github size={14} /> Import from GitHub
+            </Button>
+            <Button variant="primary" onClick={() => setCreating(true)}>
+              <Plus size={14} /> New paper
+            </Button>
+          </div>
         </div>
+
+        <SharedWithMeBanner
+          authRefreshKey={authRefreshKey}
+          onOpenImportModal={() => setImportingGh(true)}
+          onOpenSignInModal={() => setSigningInGh(true)}
+          onImported={(res) => {
+            qc.invalidateQueries({ queryKey: keys.projects });
+            qc.invalidateQueries({ queryKey: ["items"] });
+            navigate(`/write/${res.project.id}`);
+          }}
+        />
 
         {!isLoading && projects.length === 0 ? (
           <div className="rounded-xl border border-dashed border-line py-16">
@@ -75,6 +97,15 @@ export function ProjectsPage() {
                   <span className="rounded bg-accent-soft px-1.5 py-0.5 text-accent">
                     {STAGE_LABEL[p.stage] ?? p.stage}
                   </span>
+                  {p.githubOwner && p.githubRepo && (
+                    <span
+                      title={`Linked to GitHub: ${p.githubOwner}/${p.githubRepo}`}
+                      className="inline-flex items-center gap-1 rounded bg-sunken px-1.5 py-0.5 text-[11px] text-ink/80"
+                    >
+                      {p.githubPrivate !== false ? <Lock size={10} /> : <Github size={10} />}
+                      GitHub
+                    </span>
+                  )}
                   {p.venue && <span className="truncate">{p.venue}</span>}
                 </div>
                 <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-muted">
@@ -104,6 +135,21 @@ export function ProjectsPage() {
         )}
       </div>
       <NewProjectDialog open={creating} onClose={() => setCreating(false)} />
+      <ImportFromGitHubModal
+        open={importingGh}
+        onClose={() => setImportingGh(false)}
+        onImported={(res) => {
+          setImportingGh(false);
+          qc.invalidateQueries({ queryKey: keys.projects });
+          qc.invalidateQueries({ queryKey: ["items"] });
+          navigate(`/write/${res.project.id}`);
+        }}
+      />
+      <GitHubSignInModal
+        open={signingInGh}
+        onClose={() => setSigningInGh(false)}
+        onSignedIn={() => setAuthRefreshKey((k) => k + 1)}
+      />
     </div>
   );
 }

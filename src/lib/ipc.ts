@@ -55,6 +55,17 @@ import type {
   SubmissionScanReport,
   TexCacheStatus,
   TexCacheWarmResult,
+  // Phase 1 GitHub collaboration
+  ConflictResolution,
+  GitHubAuthStatus,
+  GitHubCollaborator,
+  GitHubCommitEntry,
+  GitHubDevicePoll,
+  GitHubDeviceStart,
+  GitHubImportResult,
+  GitHubInvitation,
+  GitHubRepoSummary,
+  GitHubSyncResult,
 } from "./types";
 
 // Typed wrappers around Tauri commands (see src-tauri/src/commands.rs).
@@ -331,6 +342,110 @@ export const api = {
 
   getTexCacheStatus: () => invoke<TexCacheStatus>("get_tex_cache_status"),
   warmOfflineTexCache: () => invoke<TexCacheWarmResult>("warm_offline_tex_cache"),
+
+  // Phase 1: Professor-Friendly GitHub Collaboration & Unified Snapshots
+  githubAuthStatus: () => invoke<GitHubAuthStatus>("github_auth_status"),
+  githubSetClientId: (clientId: string) =>
+    invoke<GitHubAuthStatus>("github_set_client_id", { clientId }),
+  githubStartDeviceLogin: () => invoke<GitHubDeviceStart>("github_start_device_login"),
+  githubPollDeviceLogin: (deviceCode: string) =>
+    invoke<GitHubDevicePoll>("github_poll_device_login", { deviceCode }),
+  githubSignInWithToken: (token: string) =>
+    invoke<GitHubAuthStatus>("github_sign_in_with_token", { token }),
+  githubSignOut: () => invoke<void>("github_sign_out"),
+
+  githubListRepos: () => invoke<GitHubRepoSummary[]>("github_list_repos"),
+  githubListInvitations: () => invoke<GitHubInvitation[]>("github_list_invitations"),
+  githubAcceptAndImportInvitation: (
+    invitationId: number,
+    owner: string,
+    repo: string,
+    importBib = true,
+  ) =>
+    invoke<GitHubImportResult>("github_accept_and_import_invitation", {
+      invitationId,
+      owner,
+      repo,
+      importBib,
+    }),
+  githubImportRepo: (
+    repoUrlOrFullName: string,
+    branch?: string | null,
+    subpath?: string | null,
+    importBib = true,
+  ) =>
+    invoke<GitHubImportResult>("github_import_repo", {
+      repoUrlOrFullName,
+      branch: branch ?? null,
+      subpath: subpath ?? null,
+      importBib,
+    }),
+
+  githubPublishProject: (
+    projectId: number,
+    repoName: string,
+    isPrivate = true,
+    description = "",
+  ) =>
+    invoke<Project>("github_publish_project", {
+      projectId,
+      repoName,
+      isPrivate,
+      description,
+    }),
+  githubUnlinkProject: (projectId: number) =>
+    invoke<Project>("github_unlink_project", { projectId }),
+
+  githubListCollaborators: (projectId: number) =>
+    invoke<GitHubCollaborator[]>("github_list_collaborators", { projectId }),
+  githubInviteCollaborator: (projectId: number, usernameOrUrl: string) =>
+    invoke<GitHubCollaborator[]>("github_invite_collaborator", {
+      projectId,
+      usernameOrUrl,
+    }),
+  githubRemoveCollaborator: (
+    projectId: number,
+    username: string,
+    invitationId?: number | null,
+  ) =>
+    invoke<GitHubCollaborator[]>("github_remove_collaborator", {
+      projectId,
+      username,
+      invitationId: invitationId ?? null,
+    }),
+
+  githubSyncProject: (
+    projectId: number,
+    commitMessage = "",
+    coAuthors: string[] = [],
+    resolutions: ConflictResolution[] = [],
+  ) =>
+    invoke<GitHubSyncResult>("github_sync_project", {
+      projectId,
+      commitMessage,
+      coAuthors,
+      resolutions,
+    }),
+  githubListCommits: (projectId: number) =>
+    invoke<GitHubCommitEntry[]>("github_list_commits", { projectId }),
+  githubDiffCommits: (projectId: number, fromSha: string, toSha?: string | null) =>
+    invoke<FileDiff[]>("github_diff_commits", {
+      projectId,
+      fromSha,
+      toSha: toSha ?? null,
+    }),
+  githubGenerateRevisionDiffPdf: (
+    projectId: number,
+    fromSha: string,
+    toSha?: string | null,
+  ) =>
+    invoke<RevisionDiffResult>("github_generate_revision_diff_pdf", {
+      projectId,
+      fromSha,
+      toSha: toSha ?? null,
+    }),
+  githubRestoreCommit: (projectId: number, sha: string) =>
+    invoke<Snapshot>("github_restore_commit", { projectId, sha }),
 };
 
 export function errorMessage(e: unknown): string {

@@ -21,6 +21,7 @@ import type { RevisionDiffResult } from "@/lib/types";
 interface Props {
   open: boolean;
   projectId: number;
+  source?: "local" | "github";
   fromCommit: string | null;
   fromLabel: string;
   toCommit: string | null;
@@ -36,6 +37,7 @@ function formatDuration(ms: number): string {
 export function RevisionDiffDialog({
   open,
   projectId,
+  source = "local",
   fromCommit,
   fromLabel,
   toCommit,
@@ -60,7 +62,10 @@ export function RevisionDiffDialog({
     setErr(null);
     setShowLog(false);
     try {
-      const res = await api.generateRevisionDiffPdf(projectId, fromCommit, toCommit);
+      const res =
+        source === "github"
+          ? await api.githubGenerateRevisionDiffPdf(projectId, fromCommit, toCommit)
+          : await api.generateRevisionDiffPdf(projectId, fromCommit, toCommit);
       if (reqIdRef.current !== id) return;
       setResult(res);
       if (res.pdfPath) {
@@ -78,7 +83,7 @@ export function RevisionDiffDialog({
         setLoading(false);
       }
     }
-  }, [projectId, fromCommit, toCommit]);
+  }, [projectId, source, fromCommit, toCommit]);
 
   useEffect(() => {
     if (!open) return;

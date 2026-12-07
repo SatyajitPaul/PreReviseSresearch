@@ -34,6 +34,8 @@ export type FlashKind = "sync" | "error" | "warn";
 export interface EditorHandle {
   /** Show `path` (content loaded by the caller if new) and optionally jump to a line. */
   show: (path: string, content: string | null, line?: number, flash?: FlashKind) => void;
+  /** Clear cached tab states and rebind the active file (used when entering/leaving Live Collab). */
+  rebind: (path: string | null, content: string | null) => void;
   /** Remove a file's cached state (closed tab / deleted file). */
   forget: (path: string) => void;
   rename: (from: string, to: string) => void;
@@ -58,6 +60,10 @@ interface Props {
   showAiHighlights?: boolean;
   activePath: string | null;
   completionData: CompletionData;
+  getCollabExtension?: (
+    path: string,
+    initialDoc: string,
+  ) => { doc: string; extension: Extension } | null;
   onChange: (path: string, content: string) => void;
   onCursorLine?: (line: number) => void;
   keys: {
@@ -146,7 +152,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(props, ref
   const vimComp = useRef(new Compartment());
   const fontComp = useRef(new Compartment());
 
-  function extensions() {
+  function extensions(collabExt?: Extension | null) {
     const k = () => latest.current.keys;
     return [
       vimComp.current.of(vimExtension(latest.current.vimMode)),
@@ -154,7 +160,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(props, ref
       lineNumbers(),
       highlightActiveLineGutter(),
       highlightActiveLine(),
-      history(),
+      ...(collabExt ? [collabExt] : [history()]),
       drawSelection(),
       indentOnInput(),
       bracketMatching(),
@@ -189,7 +195,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(props, ref
         { key: "Mod-Alt-f", preventDefault: true, run: () => (k().replace(), true) },
         ...closeBracketsKeymap,
         ...completionKeymap,
-        ...historyKeymap,
+        ...(collabExt ? [] : historyKeymap),
         indentWithTab,
         ...defaultKeymap,
       ]),
@@ -303,13 +309,33 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(props, ref
         if (current.current) states.current.set(current.current, v.state);
         let st = states.current.get(path);
         if (!st) {
-          st = EditorState.create({ doc: content ?? "", extensions: extensions() });
+          const bound = latest.current.getCollabExtension?.(path, content ?? "") ?? null;
+          st = EditorState.create({
+            doc: bound ? bound.doc : (content ?? ""),
+            extensions: extensions(bound?.extension),
+          });
           states.current.set(path, st);
         }
         current.current = path;
         v.setState(st);
       }
       if (line) gotoLine(line, flash);
+    },
+    rebind(path, content) {
+      const v = view.current;
+      if (!v) return;
+      states.current.clear();
+      current.current = null;
+      if (path) {
+        const bound = latest.current.getCollabExtension?.(path, content ?? "") ?? null;
+        const st = EditorState.create({
+          doc: bound ? bound.doc : (content ?? ""),
+          extensions: extensions(bound?.extension),
+        });
+        states.current.set(path, st);
+        current.current = path;
+        v.setState(st);
+      }
     },
     forget(path) {
       states.current.delete(path);

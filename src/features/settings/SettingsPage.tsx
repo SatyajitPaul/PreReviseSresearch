@@ -1,13 +1,15 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
-import { CheckCircle2, ExternalLink, RefreshCw } from "lucide-react";
+import { CheckCircle2, ExternalLink, Github, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import appIcon from "@/assets/app-icon.svg";
 import { Button, Field, Input, Select } from "@/components/ui";
 import { toast } from "@/components/toast";
+import { GitHubSignInModal } from "@/features/collab/GitHubSignInModal";
+import { getCollabSignalingUrl, setCollabSignalingUrl } from "@/lib/entitlements";
 import { api, errorMessage } from "@/lib/ipc";
 import { keys, useLibrary, useSaveSettings, useSettings } from "@/lib/queries";
-import type { Settings } from "@/lib/types";
+import type { GitHubAuthStatus, Settings } from "@/lib/types";
 import { appVersion, checkForUpdate, clearDismissed, releasesUrl, useUpdater } from "@/lib/updater";
 import { OfflineTexSection } from "./OfflineTexSection";
 
@@ -125,6 +127,10 @@ export function SettingsPage() {
         </Button>
 
         <div className="mt-10">
+          <GitHubAccountSection />
+        </div>
+
+        <div className="mt-10">
           <OfflineTexSection />
         </div>
 
@@ -133,6 +139,101 @@ export function SettingsPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+function GitHubAccountSection() {
+  const [auth, setAuth] = useState<GitHubAuthStatus | null>(null);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [signalUrl, setSignalUrl] = useState(() => getCollabSignalingUrl());
+
+  const load = () => {
+    api
+      .githubAuthStatus()
+      .then(setAuth)
+      .catch(() => {});
+  };
+  useEffect(load, []);
+
+  return (
+    <Section title="GitHub & Live Collaboration">
+      <div className="space-y-3 rounded-lg border border-line bg-sunken/50 p-3 text-[13px]">
+        {auth?.signedIn && auth.user ? (
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              {auth.user.avatarUrl ? (
+                <img
+                  src={auth.user.avatarUrl}
+                  alt={auth.user.login}
+                  className="h-8 w-8 rounded-full border border-line"
+                />
+              ) : (
+                <Github size={18} className="text-muted" />
+              )}
+              <div className="min-w-0">
+                <div className="truncate font-medium text-ink">
+                  {auth.user.name || auth.user.login}
+                </div>
+                <div className="truncate text-[12px] text-muted">@{auth.user.login}</div>
+              </div>
+            </div>
+            <Button size="sm" onClick={() => setModalOpen(true)}>
+              Manage account
+            </Button>
+          </div>
+        ) : (
+          <div className="flex items-center justify-between gap-3">
+            <div className="text-[12.5px] text-muted">
+              Sign in with GitHub to publish private papers, invite co-authors, and import existing repos in one click.
+            </div>
+            <Button size="sm" variant="primary" onClick={() => setModalOpen(true)}>
+              <Github size={13} /> Sign in
+            </Button>
+          </div>
+        )}
+
+        <div className="border-t border-line pt-3">
+          <label className="block text-[12px] font-medium text-ink">
+            Live P2P Signaling Server URL{" "}
+            <span className="ml-1 rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent">
+              Free · Early Access
+            </span>
+          </label>
+          <p className="mt-0.5 text-[11.5px] text-muted">
+            Paste your private Cloudflare Worker <code className="font-mono">wss://…</code> URL for internet co-authoring, or leave blank for local same-machine P2P mode. Manuscript text always travels peer-to-peer and is never stored on the server.
+          </p>
+          <div className="mt-2 flex items-center gap-2">
+            <Input
+              value={signalUrl}
+              onChange={(e) => setSignalUrl(e.target.value)}
+              placeholder="wss://prerevise-collab-signal.your-subdomain.workers.dev"
+              className="flex-1 font-mono text-[12px]"
+            />
+            <Button
+              size="sm"
+              onClick={() => {
+                setCollabSignalingUrl(signalUrl);
+                toast.success(
+                  signalUrl.trim()
+                    ? "Live collaboration signaling URL saved"
+                    : "Reset to local P2P mode",
+                );
+              }}
+            >
+              Save URL
+            </Button>
+          </div>
+        </div>
+      </div>
+      <GitHubSignInModal
+        open={modalOpen}
+        onClose={() => {
+          setModalOpen(false);
+          load();
+        }}
+        onSignedIn={(s) => setAuth(s)}
+      />
+    </Section>
   );
 }
 

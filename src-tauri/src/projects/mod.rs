@@ -44,6 +44,12 @@ pub struct Project {
     pub dir: String,
     pub ai_score: Option<i64>,
     pub ai_scanned_at: Option<String>,
+    pub github_owner: Option<String>,
+    pub github_repo: Option<String>,
+    pub github_branch: String,
+    pub github_last_sha: Option<String>,
+    pub github_last_synced_at: Option<String>,
+    pub github_private: bool,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -54,7 +60,7 @@ pub struct FileEntry {
     pub size: u64,
 }
 
-const COLS: &str = "id, slug, title, venue, stage, deadline, main_file, created_at, ai_score, ai_scanned_at";
+const COLS: &str = "id, slug, title, venue, stage, deadline, main_file, created_at, ai_score, ai_scanned_at, github_owner, github_repo, github_branch, github_last_sha, github_last_synced_at, github_private";
 
 fn slugify(title: &str) -> String {
     let s: String = title
@@ -128,6 +134,12 @@ fn row(r: &Row, root: &Path) -> rusqlite::Result<Project> {
         created_at: r.get(7)?,
         ai_score: r.get(8)?,
         ai_scanned_at: r.get(9)?,
+        github_owner: r.get(10)?,
+        github_repo: r.get(11)?,
+        github_branch: r.get::<_, Option<String>>(12)?.unwrap_or_else(|| "main".into()),
+        github_last_sha: r.get(13)?,
+        github_last_synced_at: r.get(14)?,
+        github_private: r.get::<_, i64>(15).unwrap_or(1) != 0,
     })
 }
 
@@ -202,6 +214,71 @@ impl Library {
         self.conn.execute(
             "UPDATE projects SET title=?2, venue=?3, deadline=?4, main_file=?5 WHERE id=?1",
             params![id, title.trim(), venue.trim(), deadline.filter(|d| !d.is_empty()), main_file],
+        )?;
+        self.get_project(id)
+    }
+
+    /// Update a project's linked GitHub repository metadata.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_project_github(
+        &self,
+        id: i64,
+        owner: Option<&str>,
+        repo: Option<&str>,
+        branch: &str,
+        last_sha: Option<&str>,
+        last_synced_at: Option<&str>,
+        private: bool,
+    ) -> AppResult<Project> {
+        let br = if branch.trim().is_empty() { "main" } else { branch.trim() };
+        self.conn.execute(
+            "UPDATE projects SET github_owner=?2, github_repo=?3, github_branch=?4, github_last_sha=?5, github_last_synced_at=?6, github_private=?7 WHERE id=?1",
+            params![id, owner, repo, br, last_sha, last_synced_at, i64::from(private)],
+        )?;
+        self.get_project(id)
+    }
+
+    /// Create an empty project directory + DB row ready to receive imported GitHub files.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_imported_project(
+        &self,
+        title: &str,
+        main_file: &str,
+        owner: &str,
+        repo: &str,
+        branch: &str,
+        last_sha: Option<&str>,
+        private: bool,
+    ) -> AppResult<Project> {
+        let title = title.trim();
+        let display_title = if title.is_empty() { repo } else { title };
+        let base = slugify(display_title);
+        let mut slug = base.clone();
+        let mut n = 2;
+        while self.root.join("projects").join(&slug).exists()
+            || self
+                .conn
+                .query_row("SELECT 1 FROM projects WHERE slug = ?1", [&slug], |_| Ok(()))
+                .optional()?
+                .is_some()
+        {
+            slug = format!("{base}-{n}");
+            n += 1;
+        }
+        let dir = self.root.join("projects").join(&slug);
+        fs::create_dir_all(&dir)?;
+
+        let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+        let main = if main_file.trim().is_empty() { "main.tex" } else { main_file.trim() };
+        let br = if branch.trim().is_empty() { "main" } else { branch.trim() };
+        self.conn.execute(
+            "INSERT INTO projects (slug, title, venue, stage, main_file, github_owner, github_repo, github_branch, github_last_sha, github_last_synced_at, github_private) VALUES (?1, ?2, '', 'drafting', ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![slug, display_title, main, owner, repo, br, last_sha, now, i64::from(private)],
+        )?;
+        let id = self.conn.last_insert_rowid();
+        self.conn.execute(
+            "INSERT INTO stage_history (project_id, stage, note) VALUES (?1, 'drafting', ?2)",
+            params![id, format!("Imported from GitHub ({owner}/{repo})")],
         )?;
         self.get_project(id)
     }

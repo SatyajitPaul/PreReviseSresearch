@@ -27,6 +27,7 @@ import {
   SpellCheck,
   Table2,
   Target,
+  Users,
   X,
   FolderTree,
   KanbanSquare,
@@ -59,6 +60,11 @@ import { Outline } from "./Outline";
 import { PdfPreview } from "./PdfPreview";
 import { ProblemsPanel, type ProblemsTab } from "./ProblemsPanel";
 import { ReferencePdfPane } from "./ReferencePdfPane";
+import { LiveCollabBar } from "@/features/collab/LiveCollabBar";
+import { SharePaperModal } from "@/features/collab/SharePaperModal";
+import type { CollabSession } from "@/features/collab/collabSession";
+import type { CollabConnectionState, CollabPeerInfo } from "@/features/collab/webrtcProvider";
+import { getCollabSignalingUrl } from "@/lib/entitlements";
 import { SubmissionExporterModal } from "./SubmissionExporterModal";
 import { TableBuilderModal } from "./TableBuilderModal";
 import type { TextMatch } from "./findReplace";
@@ -112,6 +118,14 @@ export function Workspace() {
   const [citing, setCiting] = useState(false);
   const [tableOpen, setTableOpen] = useState(false);
   const [submitOpen, setSubmitOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+
+  // Phase 2: Google Docs-style Real-Time P2P CRDT Collaboration state (lazy-loaded).
+  const collabRef = useRef<CollabSession | null>(null);
+  const [collabActive, setCollabActive] = useState(false);
+  const [collabStatus, setCollabStatus] = useState<CollabConnectionState>("disconnected");
+  const [collabPeers, setCollabPeers] = useState<CollabPeerInfo[]>([]);
+  const [savingCheckpoint, setSavingCheckpoint] = useState(false);
   const [claimFinderOpen, setClaimFinderOpen] = useState(false);
   const [claimSeed, setClaimSeed] = useState("");
   const [rightPaneMode, setRightPaneMode] = useState<"compiled" | "reference">("compiled");
@@ -510,6 +524,141 @@ export function Workspace() {
     toast.success(`Applied fix: ${issue.fix.label}`);
   }, []);
 
+  // ---------- Phase 2: Live P2P CRDT Collaboration ----------
+  const stopLiveCollab = useCallback(() => {
+    const sess = collabRef.current;
+    if (!sess) return;
+    const active = useWorkspace.getState().active;
+    const currentContent = active ? sess.getFileContent(active) : null;
+    sess.destroy();
+    collabRef.current = null;
+    setCollabActive(false);
+    setCollabStatus("disconnected");
+    setCollabPeers([]);
+    if (active && currentContent != null) {
+      editor.current?.rebind(active, currentContent);
+    }
+    toast.info("Left live editing session");
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      collabRef.current?.destroy();
+      collabRef.current = null;
+    };
+  }, [id]);
+
+  // Publish active file path to peers whenever switching tabs while live.
+  useEffect(() => {
+    if (collabActive && collabRef.current) {
+      collabRef.current.setActiveFile(ws.active);
+    }
+  }, [collabActive, ws.active]);
+
+  const startLiveCollab = useCallback(async () => {
+    if (!project) return;
+    if (!project.githubOwner || !project.githubRepo) {
+      toast.info("Publish or link this paper to GitHub first so co-authors can join the same live room.");
+      setShareOpen(true);
+      return;
+    }
+    const signalingUrl = getCollabSignalingUrl() || "local";
+    try {
+      await saveAll();
+      const auth = await api.githubAuthStatus();
+      const { CollabSession: SessionCtor, deriveRoomId } = await import(
+        "@/features/collab/collabSession"
+      );
+      const roomId = deriveRoomId(
+        project.githubOwner,
+        project.githubRepo,
+        project.githubBranch || "main",
+      );
+      const selfName = auth.user?.name || auth.user?.login || "Author";
+      const selfLogin = auth.user?.login || "local-author";
+
+      const sess = new SessionCtor({
+        roomId,
+        signalingUrl,
+        repo: `${project.githubOwner}/${project.githubRepo}`,
+        self: {
+          name: selfName,
+          login: selfLogin,
+          activeFile: useWorkspace.getState().active ?? undefined,
+        },
+        onStatus: (s) => setCollabStatus(s),
+        onPeersChange: (peers) => setCollabPeers(peers),
+        onError: (msg) => toast.error(msg),
+      });
+
+      // Keep local disk files updated when remote peers edit so local Tectonic compile stays live.
+      sess.onFileUpdate((filePath, content) => {
+        onChange(filePath, content);
+      });
+
+      collabRef.current = sess;
+      setCollabActive(true);
+      setCollabStatus(sess.getStatus());
+      setCollabPeers(sess.getOnlinePeers());
+
+      const active = useWorkspace.getState().active;
+      if (active) {
+        const curText = editor.current?.content(active) ?? "";
+        editor.current?.rebind(active, curText);
+      }
+
+      toast.success(
+        signalingUrl === "local"
+          ? "Live editing active (local P2P mode — set your Worker URL in Settings for internet co-authors)"
+          : "Live P2P editing started — co-authors on this paper can now edit with you in real time!",
+      );
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
+  }, [project, saveAll, onChange]);
+
+  const toggleLiveCollab = useCallback(() => {
+    if (collabActive) stopLiveCollab();
+    else void startLiveCollab();
+  }, [collabActive, stopLiveCollab, startLiveCollab]);
+
+  const saveSharedCheckpoint = useCallback(async () => {
+    if (!project) return;
+    setSavingCheckpoint(true);
+    try {
+      await saveAll();
+      const trailers = collabRef.current?.getCoAuthorTrailers() ?? [];
+      const res = await api.githubSyncProject(
+        id,
+        "Live co-authoring checkpoint",
+        trailers,
+        [],
+      );
+      qc.invalidateQueries({ queryKey: keys.project(id) });
+      qc.invalidateQueries({ queryKey: keys.snapshots(id) });
+      if (res.status === "conflict") {
+        toast.info("Co-author conflict detected — open Share · Sync to pick which version to keep.");
+        setShareOpen(true);
+      } else {
+        toast.success(res.summary || "Shared version saved to GitHub");
+      }
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setSavingCheckpoint(false);
+    }
+  }, [project, saveAll, id, qc]);
+
+  const getCollabExtension = useCallback((path: string, initialDoc: string) => {
+    const sess = collabRef.current;
+    if (!sess) return null;
+    const yText = sess.hydrateFile(path, initialDoc);
+    return {
+      doc: yText.toString(),
+      extension: sess.extensionForFile(path),
+    };
+  }, []);
+
   const completionData = useMemo(
     () => ({
       items: () => itemsRef.current,
@@ -710,6 +859,30 @@ export function Workspace() {
         </Button>
         <Button size="sm" variant="ghost" onClick={syncToPdf} title="Show this line in the PDF (⌘J)">
           <ArrowRightToLine size={13} /> PDF
+        </Button>
+        <LiveCollabBar
+          project={project}
+          activeFile={ws.active}
+          active={collabActive}
+          status={collabStatus}
+          peers={collabPeers}
+          savingCheckpoint={savingCheckpoint}
+          onToggleLive={toggleLiveCollab}
+          onSaveCheckpoint={() => void saveSharedCheckpoint()}
+          onOpenShare={() => setShareOpen(true)}
+        />
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => setShareOpen(true)}
+          title={
+            project.githubOwner && project.githubRepo
+              ? `Share & Sync with GitHub (${project.githubOwner}/${project.githubRepo})`
+              : "Publish as Private GitHub Paper & Invite Co-authors"
+          }
+        >
+          <Users size={13} className={project.githubRepo ? "text-ok" : undefined} />
+          {project.githubRepo ? "Share · Sync" : "Share"}
         </Button>
         <Button
           size="sm"
@@ -938,6 +1111,7 @@ export function Workspace() {
                 showAiHighlights={showAiHighlights}
                 activePath={ws.active}
                 completionData={completionData}
+                getCollabExtension={collabActive ? getCollabExtension : undefined}
                 onChange={onChange}
                 onCursorLine={setCursorLine}
                 keys={keysForEditor}
@@ -1376,6 +1550,27 @@ export function Workspace() {
         onJumpToFile={(file, line) => {
           setSubmitOpen(false);
           void openFile(file, line, "warn");
+        }}
+      />
+      <SharePaperModal
+        open={shareOpen}
+        project={project}
+        onClose={() => setShareOpen(false)}
+        onProjectUpdated={() => {
+          qc.invalidateQueries({ queryKey: keys.project(id) });
+          qc.invalidateQueries({ queryKey: keys.projects });
+          qc.invalidateQueries({ queryKey: keys.projectFiles(id) });
+          qc.invalidateQueries({ queryKey: keys.snapshots(id) });
+          if (ws.active) {
+            api
+              .readProjectFile(id, ws.active)
+              .then((text) => {
+                editor.current?.forget(ws.active!);
+                editor.current?.show(ws.active!, text);
+                setActiveText(text);
+              })
+              .catch(() => {});
+          }
         }}
       />
     </div>

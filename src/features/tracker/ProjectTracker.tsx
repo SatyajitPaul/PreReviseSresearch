@@ -12,13 +12,16 @@ import {
   PenLine,
   ShieldCheck,
   StickyNote,
+  Users,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "@/components/toast";
+import { SharePaperModal } from "@/features/collab/SharePaperModal";
 import { SubmissionExporterModal } from "@/features/write/SubmissionExporterModal";
 import { errorMessage } from "@/lib/ipc";
-import { useProject, useSetProjectStage, useUpdateProject } from "@/lib/queries";
+import { keys, useProject, useSetProjectStage, useUpdateProject } from "@/lib/queries";
 import type { Project, Stage } from "@/lib/types";
 import { BrainstormTab } from "./BrainstormTab";
 import { ChecklistTab } from "./ChecklistTab";
@@ -117,11 +120,13 @@ export default function ProjectTracker() {
 
 function Header({ project }: { project: Project }) {
   const navigate = useNavigate();
+  const qc = useQueryClient();
   const update = useUpdateProject();
   const setStage = useSetProjectStage();
   const [title, setTitle] = useState(project.title);
   const [venue, setVenue] = useState(project.venue);
   const [submitOpen, setSubmitOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [stageMenu, setStageMenu] = useState<{ x: number; y: number } | null>(null);
   const [pendingStage, setPendingStage] = useState<{ stage: Stage; at: { x: number; y: number } } | null>(null);
   const stageBtn = useRef<HTMLButtonElement>(null);
@@ -200,6 +205,15 @@ function Header({ project }: { project: Project }) {
         <div className="mt-1 flex shrink-0 items-center gap-2">
           <button
             type="button"
+            onClick={() => setShareOpen(true)}
+            title="Publish Private Paper, Invite Co-authors & Sync with GitHub"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-line bg-panel px-3 text-[13px] font-medium hover:bg-sunken"
+          >
+            <Users size={13} className={project.githubRepo ? "text-ok" : "text-accent"} />
+            {project.githubRepo ? "Share · Sync" : "Share"}
+          </button>
+          <button
+            type="button"
             onClick={() => setSubmitOpen(true)}
             title="Double-Blind Anonymizer, AI Pre-Check & Submission ZIP Exporter"
             className="inline-flex h-8 items-center gap-1.5 rounded-md border border-line bg-panel px-3 text-[13px] font-medium hover:bg-sunken"
@@ -215,6 +229,16 @@ function Header({ project }: { project: Project }) {
         </div>
       </div>
 
+      <SharePaperModal
+        open={shareOpen}
+        project={project}
+        onClose={() => setShareOpen(false)}
+        onProjectUpdated={() => {
+          qc.invalidateQueries({ queryKey: keys.project(project.id) });
+          qc.invalidateQueries({ queryKey: keys.projects });
+          qc.invalidateQueries({ queryKey: keys.snapshots(project.id) });
+        }}
+      />
       <SubmissionExporterModal
         open={submitOpen}
         projectId={project.id}

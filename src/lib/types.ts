@@ -137,6 +137,12 @@ export interface Project {
   dir: string;
   aiScore?: number | null;
   aiScannedAt?: string | null;
+  githubOwner?: string | null;
+  githubRepo?: string | null;
+  githubBranch?: string;
+  githubLastSha?: string | null;
+  githubLastSyncedAt?: string | null;
+  githubPrivate?: boolean;
 }
 
 export interface TemplateInfo {
@@ -561,4 +567,106 @@ export interface TexCacheWarmResult {
   durationMs: number;
   packagesWarmed: number;
   output: string;
+}
+
+// ---------- Phase 1: Professor-Friendly GitHub Collaboration & Unified Snapshots ----------
+
+export interface GitHubUser {
+  login: string;
+  name: string;
+  avatarUrl: string;
+  email: string;
+}
+
+export interface GitHubAuthStatus {
+  signedIn: boolean;
+  user: GitHubUser | null;
+  hasClientId: boolean;
+  clientId: string;
+}
+
+export interface GitHubDeviceStart {
+  deviceCode: string;
+  userCode: string;
+  verificationUri: string;
+  expiresIn: number;
+  interval: number;
+}
+
+export interface GitHubDevicePoll {
+  status: "pending" | "slow_down" | "authorized" | "expired" | "denied";
+  user: GitHubUser | null;
+  error: string | null;
+}
+
+export interface GitHubRepoSummary {
+  owner: string;
+  name: string;
+  fullName: string;
+  private: boolean;
+  defaultBranch: string;
+  description: string;
+  updatedAt: string;
+  htmlUrl: string;
+  isCollaborator: boolean;
+}
+
+export interface GitHubCollaborator {
+  login: string;
+  avatarUrl: string;
+  roleName: string;
+  pending: boolean;
+  invitationId: number | null;
+}
+
+export interface GitHubInvitation {
+  id: number;
+  repoOwner: string;
+  repoName: string;
+  repoFullName: string;
+  private: boolean;
+  inviterLogin: string;
+  inviterAvatarUrl: string;
+  createdAt: string;
+  htmlUrl: string;
+}
+
+export interface GitHubCommitEntry {
+  sha: string;
+  shortSha: string;
+  message: string;
+  authorName: string;
+  authorLogin: string;
+  authorAvatarUrl: string;
+  at: string;
+  htmlUrl: string;
+}
+
+export interface SyncConflict {
+  path: string;
+  baseContent: string;
+  localContent: string;
+  remoteContent: string;
+  remoteAuthor: string;
+}
+
+export interface ConflictResolution {
+  path: string;
+  choice: "mine" | "theirs" | "both";
+}
+
+export interface GitHubSyncResult {
+  status: "up_to_date" | "pushed" | "pulled" | "merged" | "conflict";
+  newSha: string | null;
+  summary: string;
+  filesUpdated: string[];
+  filesPushed: string[];
+  conflicts: SyncConflict[];
+}
+
+export interface GitHubImportResult {
+  project: Project;
+  filesImported: number;
+  bibImportedCount: number;
+  detectedMainFile: string;
 }

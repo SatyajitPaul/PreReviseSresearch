@@ -2,7 +2,7 @@ use rusqlite_migration::{Migrations, M};
 
 /// Schema migrations. Never edit a shipped migration; append a new one.
 pub fn migrations() -> Migrations<'static> {
-    Migrations::new(vec![M::up(V1), M::up(V2), M::up(V3), M::up(V4)])
+    Migrations::new(vec![M::up(V1), M::up(V2), M::up(V3), M::up(V4), M::up(V5)])
 }
 
 const V1: &str = r#"
@@ -236,4 +236,14 @@ CREATE TABLE project_tasks (
     created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
 );
 CREATE INDEX project_tasks_proj ON project_tasks(project_id, kind, position);
+"#;
+
+/// Phase 1 GitHub collaboration metadata per project (append-only).
+const V5: &str = r#"
+ALTER TABLE projects ADD COLUMN github_owner TEXT;
+ALTER TABLE projects ADD COLUMN github_repo TEXT;
+ALTER TABLE projects ADD COLUMN github_branch TEXT NOT NULL DEFAULT 'main';
+ALTER TABLE projects ADD COLUMN github_last_sha TEXT;
+ALTER TABLE projects ADD COLUMN github_last_synced_at TEXT;
+ALTER TABLE projects ADD COLUMN github_private INTEGER NOT NULL DEFAULT 1;
 "#;

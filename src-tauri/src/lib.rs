@@ -2,6 +2,8 @@ mod ai_detector;
 mod commands;
 mod db;
 mod error;
+mod github;
+mod github_commands;
 mod library;
 mod project_commands;
 mod projects;
@@ -165,6 +167,27 @@ pub fn run() {
             project_commands::export_submission_package,
             project_commands::get_tex_cache_status,
             project_commands::warm_offline_tex_cache,
+            // Phase 1: Professor-friendly GitHub collaboration & unified snapshots
+            github_commands::github_auth_status,
+            github_commands::github_set_client_id,
+            github_commands::github_start_device_login,
+            github_commands::github_poll_device_login,
+            github_commands::github_sign_in_with_token,
+            github_commands::github_sign_out,
+            github_commands::github_list_repos,
+            github_commands::github_list_invitations,
+            github_commands::github_accept_and_import_invitation,
+            github_commands::github_import_repo,
+            github_commands::github_publish_project,
+            github_commands::github_unlink_project,
+            github_commands::github_list_collaborators,
+            github_commands::github_invite_collaborator,
+            github_commands::github_remove_collaborator,
+            github_commands::github_sync_project,
+            github_commands::github_list_commits,
+            github_commands::github_diff_commits,
+            github_commands::github_generate_revision_diff_pdf,
+            github_commands::github_restore_commit,
         ])
         .build(tauri::generate_context!())
         .expect("error while building PreReviseResearch");
