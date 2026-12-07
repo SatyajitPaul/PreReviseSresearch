@@ -1114,6 +1114,24 @@ In practice we chose a warmup of 400 steps; however, we observed rough convergen
 \end{document}
 "#;
 
+    const NON_NATIVE_HUMAN_SAMPLE: &str = r#"
+\documentclass{article}
+\begin{document}
+In this paper, we propose a lightweight pruning strategy for convolutional neural networks deployed on mobile processors. Recently, deep models have achieved high accuracy on image recognition tasks, but their large parameter size causes high latency on edge devices. Therefore, how to reduce model size without severe accuracy drop is still an important problem.
+
+As shown in Table~\ref{tab:prune}, we evaluate our method on CIFAR-100 and ImageNet subsets with three different pruning ratios. Compared with L1-norm filter pruning, our method improves top-1 accuracy by 1.8\% while reducing FLOPs by 42\%. Moreover, we measure real inference time on a mobile processor and find that latency decreases from 31.4 ms to 19.2 ms. In conclusion, the experimental results show that channel sensitivity estimation can effectively compress vision backbones.
+\end{document}
+"#;
+
+    const MODERN_LLM_SAMPLE: &str = r#"
+\documentclass{article}
+\begin{document}
+Contemporary debates surrounding central bank digital currencies reveal a nuanced interplay between monetary sovereignty and financial intermediation — a tension that fundamentally reshapes how economists evaluate payment infrastructure. Crucially, retail digital settlement represents not merely a technological upgrade over existing clearing rails, but rather a structural reallocation of balance-sheet risk across commercial banking systems.
+
+Importantly, these dynamics warrant careful consideration: while instant settlement enhances transparency, efficiency, and financial inclusion, it simultaneously introduces deposit-flight vulnerabilities during periods of systemic stress. Taken together, these findings underscore a particularly salient policy trade-off and foster a deeper understanding of institutional design — raising important questions for regulatory frameworks worldwide.
+\end{document}
+"#;
+
     #[test]
     fn distinguishes_ai_cliche_prose_from_human_academic_prose() {
         let ai_blocks = extract_latex_paragraphs("main.tex", AI_SAMPLE);
@@ -1124,11 +1142,49 @@ In practice we chose a warmup of 400 steps; however, we observed rough convergen
         let ai_s = ai_rep.overall_score.expect("enough words");
         let hu_s = human_rep.overall_score.expect("enough words");
         assert!(ai_s > hu_s + 25, "expected AI ({ai_s}) >> human ({hu_s})");
-        assert!(ai_s >= 55, "expected AI sample >= 55, got {ai_s}");
-        assert!(hu_s <= 40, "expected human sample <= 40, got {hu_s}");
+        assert!(ai_s >= 65, "expected AI sample >= 65, got {ai_s}");
+        assert!(hu_s < 30, "expected human sample < 30, got {hu_s}");
         assert!(!ai_rep.spans.is_empty(), "AI sample should have flagged spans");
         assert_eq!(ai_rep.spans[0].file.as_deref(), Some("main.tex"));
         assert!(ai_rep.spans[0].start_line.unwrap_or(0) >= 3);
+    }
+
+    #[test]
+    fn universal_v2_model_metadata_and_size_budget() {
+        assert_eq!(MODEL.version, "hybrid-tfidf-stylometry-lr-v2-universal");
+        assert!(
+            MODEL_JSON.len() < 400_000,
+            "model.json must stay strictly < 400 KB, got {} bytes",
+            MODEL_JSON.len()
+        );
+        assert_eq!(MODEL.stylometry.len(), 16, "expected all 16 stylometry features");
+        assert!(!MODEL.word_ngrams.is_empty(), "expected trained word n-grams");
+        assert!(!MODEL.char_ngrams.is_empty(), "expected trained char n-grams");
+    }
+
+    #[test]
+    fn calibration_protects_non_native_human_and_flags_modern_llm() {
+        let nn_blocks = extract_latex_paragraphs("non_native.tex", NON_NATIVE_HUMAN_SAMPLE);
+        let llm_blocks = extract_latex_paragraphs("llm.tex", MODERN_LLM_SAMPLE);
+
+        let nn_rep = analyze_blocks(&nn_blocks);
+        let llm_rep = analyze_blocks(&llm_blocks);
+
+        let nn_score = nn_rep.overall_score.expect("enough words for non-native sample");
+        let llm_score = llm_rep.overall_score.expect("enough words for modern LLM sample");
+
+        assert!(
+            nn_score < 35,
+            "expected non-native human academic prose < 35, got {nn_score}"
+        );
+        assert!(
+            llm_score >= 65,
+            "expected modern LLM academic prose >= 65, got {llm_score}"
+        );
+        assert!(
+            !llm_rep.spans.is_empty(),
+            "modern LLM sample should produce flagged passage spans"
+        );
     }
 
     #[test]

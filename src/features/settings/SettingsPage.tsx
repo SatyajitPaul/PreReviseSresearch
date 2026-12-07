@@ -6,7 +6,11 @@ import appIcon from "@/assets/app-icon.svg";
 import { Button, Field, Input, Select } from "@/components/ui";
 import { toast } from "@/components/toast";
 import { GitHubSignInModal } from "@/features/collab/GitHubSignInModal";
-import { getCollabSignalingUrl, setCollabSignalingUrl } from "@/lib/entitlements";
+import {
+  canConfigureSignalingUrl,
+  getCollabSignalingUrl,
+  setCollabSignalingUrl,
+} from "@/lib/entitlements";
 import { api, errorMessage } from "@/lib/ipc";
 import { keys, useLibrary, useSaveSettings, useSettings } from "@/lib/queries";
 import type { GitHubAuthStatus, Settings } from "@/lib/types";
@@ -193,36 +197,55 @@ function GitHubAccountSection() {
         )}
 
         <div className="border-t border-line pt-3">
-          <label className="block text-[12px] font-medium text-ink">
-            Live P2P Signaling Server URL{" "}
-            <span className="ml-1 rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent">
-              Free · Early Access
-            </span>
-          </label>
-          <p className="mt-0.5 text-[11.5px] text-muted">
-            Paste your private Cloudflare Worker <code className="font-mono">wss://…</code> URL for internet co-authoring, or leave blank for local same-machine P2P mode. Manuscript text always travels peer-to-peer and is never stored on the server.
-          </p>
-          <div className="mt-2 flex items-center gap-2">
-            <Input
-              value={signalUrl}
-              onChange={(e) => setSignalUrl(e.target.value)}
-              placeholder="wss://prerevise-collab-signal.your-subdomain.workers.dev"
-              className="flex-1 font-mono text-[12px]"
-            />
-            <Button
-              size="sm"
-              onClick={() => {
-                setCollabSignalingUrl(signalUrl);
-                toast.success(
-                  signalUrl.trim()
-                    ? "Live collaboration signaling URL saved"
-                    : "Reset to local P2P mode",
-                );
-              }}
-            >
-              Save URL
-            </Button>
-          </div>
+          {canConfigureSignalingUrl() ? (
+            <>
+              <label className="block text-[12px] font-medium text-ink">
+                Live P2P Signaling Server URL{" "}
+                <span className="ml-1 rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent">
+                  Dev / Self-Hosted
+                </span>
+              </label>
+              <p className="mt-0.5 text-[11.5px] text-muted">
+                Paste a custom <code className="font-mono">wss://…</code> signaling URL, or leave
+                blank for local same-machine P2P mode. Manuscript text always travels peer-to-peer
+                and is never stored on the server.
+              </p>
+              <div className="mt-2 flex items-center gap-2">
+                <Input
+                  value={signalUrl}
+                  onChange={(e) => setSignalUrl(e.target.value)}
+                  placeholder="wss://your-signaling-server.workers.dev"
+                  className="flex-1 font-mono text-[12px]"
+                />
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setCollabSignalingUrl(signalUrl);
+                    toast.success(
+                      signalUrl.trim()
+                        ? "Live collaboration signaling URL saved"
+                        : "Reset to local P2P mode",
+                    );
+                  }}
+                >
+                  Save URL
+                </Button>
+              </div>
+            </>
+          ) : (
+            <div className="flex items-center justify-between gap-2 text-[12px]">
+              <div className="flex items-center gap-2 text-ink">
+                <span className="h-2 w-2 rounded-full bg-ok" />
+                <span className="font-medium">Live P2P Co-Authoring Ready</span>
+                <span className="rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent">
+                  Free · Early Access
+                </span>
+              </div>
+              <span className="text-[11.5px] text-muted">
+                Peer-to-peer encrypted · never stored on a server
+              </span>
+            </div>
+          )}
         </div>
       </div>
       <GitHubSignInModal

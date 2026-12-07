@@ -4,10 +4,11 @@
 
 # PreReviseResearch
 
-### Research paper manager, PDF reader, LaTeX editor and submission tracker for macOS and Windows
+### The all-in-one, local-first research workspace for macOS and Windows
 
-**Collect papers → read and annotate → write in LaTeX → submit → answer reviewers.**
-One free, open-source, local-first desktop app for PhD students, graduate students and academic researchers.
+**Collect papers → read & annotate PDFs → synthesize in a comparison matrix → write in LaTeX → co-author live → submit double-blind → answer reviewers.**
+
+One fast, free, open-source native desktop app for PhD students, graduate researchers, labs, and professors.
 
 [![Latest release](https://img.shields.io/github/v/release/SatyajitPaul/PreReviseSresearch?label=download&sort=semver)](https://github.com/SatyajitPaul/PreReviseSresearch/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/SatyajitPaul/PreReviseSresearch/total)](https://github.com/SatyajitPaul/PreReviseSresearch/releases)
@@ -15,133 +16,139 @@ One free, open-source, local-first desktop app for PhD students, graduate studen
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-green)](LICENSE)
 [![Built with Tauri](https://img.shields.io/badge/built%20with-Tauri%202-24C8DB)](https://tauri.app)
 
-[**Download**](#download) · [Features](#features) · [FAQ](#faq) · [Build from source](#build-from-source)
+[**Download**](#download) · [Features](#features) · [Collaboration](#collaboration--real-time-co-authoring) · [Keyboard Shortcuts](#keyboard-shortcuts) · [FAQ](#faq) · [Build from source](#build-from-source)
 
 </div>
 
 ---
 
-Most researchers juggle four or five tools: a **reference manager** (Zotero, Mendeley), a **PDF reader** for highlights, an **online LaTeX editor** (Overleaf), and a spreadsheet or sticky notes to track **journal submissions and reviewer comments**. PreReviseResearch puts the whole paper lifecycle into one fast native app. Your files stay on your computer, and it works offline.
+Most researchers juggle five or six disconnected apps: **Zotero/Mendeley** for papers, a **PDF reader** for highlights, **Notion/Excel** for literature comparison tables, **Overleaf** for LaTeX, **Perl/`latexdiff`** for revision markup, and spreadsheets for **journal submissions & reviewer comments**.
 
-- 📚 **Reference library.** Add papers by **DOI**, **arXiv ID** or by dropping a **PDF**. Metadata is filled in automatically. Import from **Zotero**, **BibTeX** and **CSL-JSON**.
-- 📖 **PDF reader with annotations.** Highlights in five colours, sticky notes, area selections, per-paper notes, full-text search across everything, and **Markdown export** of your notes.
-- ✍️ **Offline LaTeX editor.** Write LaTeX with a **live PDF preview**, journal templates (IEEE, ACM, Springer LNCS, Elsevier), SyncTeX, `\cite` autocomplete from your library, and an automatic bibliography. No TeX installation needed.
-- 🗂️ **Submission and revision tracker.** A Kanban board from idea to acceptance, deadlines with reminders, reviewer comments split into a checklist, a **generated response-to-reviewers letter**, and version snapshots with diffs.
-- 🔒 **Private and local-first.** One plain folder on disk that you can sync with iCloud, Dropbox or OneDrive. No account, no cloud lock-in, no AI.
-- 🔄 **Automatic updates.** Signed updates install in one click.
+**PreReviseResearch** unifies the entire research lifecycle in a single native Tauri 2 desktop app that runs **fast on low-spec laptops**, keeps your files **100% local-first**, and connects reading, writing, collaboration, and peer review into one seamless workflow.
+
+- 📚 **Reference Library & Knowledge Graph.** Add papers by **DOI**, **arXiv ID**, or PDF drop. Import directly from **Zotero (`zotero.sqlite`)**, **BibTeX**, or **CSL-JSON**. Visualize how every manuscript, cited paper, and collection connects in an **interactive Knowledge Graph**.
+- 📖 **Built-in PDF Reader & Annotation Export.** Highlights in five colours, sticky notes, area boxes, per-paper notes, **one-click Send Quote + `\cite{key}` into your manuscript**, Markdown export, and **Export Annotated PDF** (embeds highlights & notes directly into standard PDF annotations).
+- ✍️ **Offline LaTeX Studio (Overleaf-Killer UX).** Bundled **Tectonic** compiler (zero TeX Live/MiKTeX install), two-way SyncTeX, **Split-Pane Reference PDF Reader**, **Visual CSV/Excel → `booktabs` Table Builder**, **Live Math Hover Preview**, **Academic Style Auditor**, **Claim Citation Finder**, **Venue Page-Limit Meter**, **Zen Writing Mode + Daily Word Goals**, and **Offline TeX Cache Warmer**.
+- 🛡️ **Universal Offline AI Detector & Double-Blind Submission Exporter.** Empirically calibrated 100% offline AI-signal screening (your unpublished manuscripts never leave your machine) paired with one-click **Double-Blind Anonymizer & Submission ZIP Export** (strips `%` comments, catches author/URL leaks, scrubs PDF metadata).
+- 🗂️ **Research Hub & Submission Tracker.** Kanban board, **Literature Comparison Matrix → LaTeX `booktabs` Table**, Quick Notes, Brainstorm, Discussions, Readiness Checklist, Reviewer Comment Splitter, **Response-to-Reviewers PDF generator**, and **One-Click Marked-Up Revision PDF (`latexdiff`)** from snapshots—no Perl install needed.
+- 🤝 **Professor-Friendly GitHub Collaboration & Live P2P Co-Authoring.** One-click **Sign in with GitHub** (zero `git` CLI install), **Publish Private Paper**, **Import Existing GitHub Repo**, **Invite Co-authors**, **Visual Conflict Resolver** (zero `<<<<<<<` markers), **Unified Co-author Snapshots**, and **Google Docs-style Live P2P Editing** (*Free during Early Access*, peer-to-peer encrypted).
+
+---
 
 ## Download
 
 **[⬇️ Download the latest release](https://github.com/SatyajitPaul/PreReviseSresearch/releases/latest)**
 
-| Platform | File |
+| Platform | Installer |
 |---|---|
 | macOS, Apple Silicon (M1/M2/M3/M4) | `PreReviseResearch_<version>_aarch64.dmg` |
 | macOS, Intel | `PreReviseResearch_<version>_x64.dmg` |
 | Windows 10/11, 64-bit | `PreReviseResearch_<version>_x64-setup.exe` |
 
-Requires macOS 11 Big Sur or later, or Windows 10/11 x64. The Windows installer is per-user and needs no admin rights.
+Requires macOS 11 Big Sur or later, or Windows 10/11 x64. The Windows installer is per-user and needs no admin rights. Installed apps update themselves automatically via signed releases.
 
-> **First launch:** the builds aren't signed with an Apple or Microsoft certificate yet, so you'll need to confirm once. Updates after that install without this step.
-> - **macOS:** drag the app to Applications, then right-click it → **Open** → **Open**. If macOS says the app is "damaged", run `xattr -cr /Applications/PreReviseResearch.app` once in Terminal.
-> - **Windows:** when SmartScreen says "Windows protected your PC", click **More info** → **Run anyway**.
+> **First launch (unsigned builds):** until Apple/Microsoft code-signing certificates are added, your OS asks you to confirm once on first launch. Updates after that install seamlessly.
+> - **macOS:** drag to Applications, then right-click → **Open** → **Open**. If macOS reports the app is "damaged", run `xattr -cr /Applications/PreReviseResearch.app` once in Terminal.
+> - **Windows:** on SmartScreen click **More info** → **Run anyway**.
+
+---
 
 ## Features
 
-### Reference manager and citation library
-- **Add papers in seconds:** paste a DOI (`10.1038/…`) or arXiv ID (`2401.01234`), and the title, authors, venue and year come from Crossref or arXiv.
-- **Drop PDFs** onto the window. The DOI or arXiv ID is detected inside the file and its metadata looked up.
-- **Organize** with tags, collections, reading status and stable citation keys.
-- **Full-text search** across titles, authors, abstracts, PDF text, your highlights and your notes.
-- **Import** your existing library from **Zotero** (directly from `zotero.sqlite`), **BibTeX** (`.bib`) or **CSL-JSON**. **Export** any selection to BibTeX.
+### 1. Reference Library, Reading & Synthesis
+- **Add papers in seconds:** paste a DOI (`10.1038/…`), arXiv ID (`2401.01234`), or drop PDFs onto the window (DOI/arXiv ID auto-detected from PDF text).
+- **Direct imports:** import your existing **Zotero** library directly from `zotero.sqlite`, or import **BibTeX** (`.bib`) and **CSL-JSON**. Export any selection to BibTeX.
+- **Smooth organization on Windows & macOS:** tags, collections (pointer-based drag-and-drop works reliably on both Windows and macOS), reading status, and full-text SQLite FTS5 search across titles, abstracts, PDF text, highlights, and notes.
+- **Built-in PDF Reader:** reopens each paper at your exact last page; five-colour highlights (`H`), sticky notes (`N`), area boxes (`A`), thumbnails, outline, find in PDF, **Markdown notes export**, and **Export Annotated PDF** (writes standard ISO 32000-1 `/Highlight`, `/Text`, and `/Square` annotations non-destructively into a shareable PDF).
+- **Reader → Paper Quote Bridge:** click **Paper** on any highlight or note to insert a properly escaped LaTeX quote + `\cite{key}` directly at your cursor, or append it to a manuscript's Research Hub Quick Notes.
+- **Literature Comparison Matrix → LaTeX `booktabs` Table:** define custom columns (*Method, Dataset, Metric, Strengths, Limitations*) across linked/cited papers in the Research Hub and export a publication-ready `booktabs` LaTeX table (or CSV) in one click.
+- **Interactive Library ↔ Manuscript Graph (`/graph`):** explore how all your manuscripts, cited papers, and collections connect, and spot unread or uncited papers across your library.
 
-### PDF reader with highlights and notes
-- A built-in PDF viewer that reopens each paper at the page where you left off.
-- **Highlight** text in five colours (`H`), add **sticky notes** (`N`), or box a figure or equation as an **area** (`A`).
-- **Copy a quote with its `\cite{key}`**, ready to paste into your paper.
-- Thumbnails, document outline and find in PDF (`⌘/Ctrl+F`).
-- A notes editor per paper. **Export all annotations and notes as Markdown** for Obsidian, Notion or a literature review.
+### 2. Offline LaTeX Studio (Overleaf-Killer UX)
+- **Zero-install LaTeX engine:** bundled [Tectonic](https://tectonic-typesetting.github.io) compiles IEEE, ACM, Springer LNCS, Elsevier, Article, and Thesis templates automatically with BibTeX reruns. Use **Settings → Warm Offline TeX Cache** once so common packages compile on flights with zero internet.
+- **Two-way SyncTeX & selectable PDF preview:** `⌘/Ctrl+J` jumps from source to PDF, double-click the PDF to jump back to source, and select/copy text straight from the preview.
+- **Split-Pane Reference PDF Reader:** toggle the right pane between **Compiled PDF** and **Reference PDF** to read any cited/library PDF side-by-side with your LaTeX source (with 1-click `\cite` insert).
+- **Smart Citations & Claim Finder:** `\cite{` autocomplete by author/title/year with automatic `refs.bib` generation (hand-written `.bib` files are never overwritten), plus **Claim Citation Finder**—highlight a sentence to rank supporting papers from your local Library offline.
+- **Visual Table Builder & Live Math Hover:** paste from Excel, Google Sheets, CSV, or TSV to generate clean `booktabs` LaTeX tables; hover any `$...$`, `$$...$$`, `\[...\]`, or `equation`/`align` block for an instant offline math preview without compiling.
+- **Academic Style Auditor (`< 10 ms`):** catches undefined acronyms, mixed US/UK spelling, inconsistent `Fig.`/`Figure` (`Tab.`, `Eq.`, `Sec.`) labels, duplicate words, and hyphenation drift—with one-click fixes in the Problems panel.
+- **Venue Page-Limit Meter & Zen Mode:** set venue budgets (ACL/EMNLP 8p, NeurIPS/ICLR 9p, IEEE 6p, custom) with automatic body-vs-references page tracking; toggle distraction-free **Zen Mode (`⌘/Ctrl+Shift+Z`)** with daily word goals and writing streaks.
+- **Double-Blind Anonymizer & Submission Exporter:** pre-checks universal AI-detection risk, scans for leaked authors/affiliations/emails/GitHub URLs/local paths, strips `%` comments, anonymizes `\author{...}`, scrubs PDF metadata in-place, and zips a clean submission package.
 
-### LaTeX editor with live PDF preview (an offline Overleaf alternative)
-- **Templates:** Article, IEEE conference, ACM, Springer LNCS, Elsevier, thesis chapter.
-- **Compilation** uses the bundled [Tectonic](https://tectonic-typesetting.github.io) engine. There's no TeX Live or MiKTeX to install; it runs BibTeX and reruns automatically. Packages download once on first use and are cached.
-- **SyncTeX** both ways: `⌘/Ctrl+J` jumps from source to PDF, and double-clicking the PDF jumps back to the source line.
-- **Citations from your library:** `\cite{` autocompletes by author, title or year, and `refs.bib` is generated from what you cite. Hand-written `.bib` files are never touched.
-- **Autocomplete** for `\ref{}` labels, `\includegraphics{}` paths, commands and snippets. A problems panel turns TeX errors into readable messages.
-- **Figures:** drag images onto the editor to copy them into `figures/` and insert a figure block.
-- **Overleaf projects** open as-is: copy the folder in, including your own `.bib`, and compile.
+### 3. Research Hub, Peer Review & Revision Diffs
+- **Full paper hub (`⌘1`–`⌘8`):** Quick Notes, Brainstorm board (RQs, hypotheses, contributions, gaps, risks), Discussions, Linked & Cited Papers + Comparison Matrix, Submission Readiness Checklist, Reviews, Timeline, and Snapshots.
+- **Kanban Submission Tracker:** Idea → Drafting → Internal Review → Submitted → Under Review → Revise → Resubmitted → Accepted, with desktop deadline notifications (7 days, 1 day, and day-of).
+- **Reviewer Comment Splitter & Response Letter PDF:** paste any decision letter to auto-split into individual comments, track open/addressed/rebutted status, link each comment to a manuscript line, and compile a typeset **Response to Reviewers** PDF.
+- **One-Click Marked-Up Revision PDF (`latexdiff`):** generate a red/blue marked-up revision PDF between any two local snapshots or GitHub co-author commits using a pure-Rust LaTeX-aware word diff + Tectonic—zero Perl installation needed on Windows or macOS.
 
-### Journal submission and peer-review tracker
-- **Kanban board** of your papers by stage: Idea → Drafting → Internal review → Submitted → Under review → Revise → Resubmitted → Accepted.
-- **Deadlines** for submissions and reviewer responses, with desktop notifications 7 days, 1 day and on the day.
-- **Reviewer comments:** paste the decision letter and it's split into individual comments ("Reviewer 1", numbered points, `R1.2` …). Track each one as open, addressed or rebutted, write your response, and link it to the line in your manuscript.
-- **Response letter generator:** a typeset **response to reviewers** PDF, with each reviewer comment quoted and your answer beneath.
-- **Version snapshots:** an automatic snapshot every time you submit, compare any two versions side by side, and restore an earlier draft.
+### 4. Universal Offline AI Detector (100% Local)
+- Runs a compact, empirically calibrated **universal** hybrid TF-IDF + 8-family stylometry + style-drift Logistic Regression model completely locally in Rust (`< 50 ms`, zero cloud calls).
+- Screens both manuscripts (in Editor & Pre-Submission Exporter) and Library PDFs against universal academic AI-detection signals so authors catch high-signal passages before journal submission.
 
-### Local-first and private
-- Everything lives in one library folder: `prr.sqlite`, `pdfs/` and `projects/<paper>/`. Keep it in **iCloud Drive, Dropbox or OneDrive** to use it on more than one computer. A lock file warns you if the library is already open elsewhere.
-- No account and no telemetry. The app only goes online to look up DOI/arXiv metadata, download LaTeX packages and check for updates.
+---
 
-## Keyboard shortcuts
+## Collaboration & Real-Time Co-Authoring
+
+Designed so even non-technical advisors and professors can collaborate effortlessly with **zero `git` CLI installation** and **zero raw Git jargon**:
+
+- **One-Click Sign in with GitHub:** friendly Device Flow login (8-character code + browser approval).
+- **Publish as Private Paper:** one click creates a **Private** GitHub repository for your manuscript and links it automatically.
+- **Import Existing Paper & "Shared With Me" Inbox:** pick any of your own or shared GitHub repos (or paste a GitHub URL) to import with automatic main `.tex` detection and optional `.bib` library import.
+- **Invite Co-authors & Visual Conflict Resolver:** invite by GitHub username (or copy a direct invite link), sync safely (auto-snapshots a local backup first), and resolve overlapping edits via a plain-English **Keep Mine / Keep Theirs / Keep Both** dialog—never raw `<<<<<<<` markers.
+- **Unified Co-author Snapshots:** view local snapshots and every co-author's GitHub commits in one timeline with avatars, diffs, safe restores, and red/blue `latexdiff` PDFs.
+- **Google Docs-Style Live P2P Editing (*Free during Early Access*):** click **Live** in the editor to co-edit simultaneously with colored live cursors via **Yjs CRDT + DTLS-encrypted WebRTC DataChannels**. Manuscript text travels directly peer-to-peer (never stored on a server) and checkpoints cleanly to GitHub with `Co-authored-by:` trailers.
+
+---
+
+## Keyboard Shortcuts
 
 | Action | macOS | Windows |
 |---|---|---|
-| Save and compile | `⌘S` | `Ctrl+S` |
-| Compile | `⌘↵` | `Ctrl+Enter` |
-| Show the current line in the PDF (SyncTeX) | `⌘J` | `Ctrl+J` |
-| Insert a citation | `⌘⇧C` | `Ctrl+Shift+C` |
-| Find in PDF | `⌘F` | `Ctrl+F` |
-| Highlight / note / area tool (reader) | `H` / `N` / `A` | `H` / `N` / `A` |
+| Global Command Palette (jump to paper, manuscript, graph, action) | `⌘P` / `⌘K` | `Ctrl+P` / `Ctrl+K` |
+| Save & compile | `⌘S` | `Ctrl+S` |
+| Full compile | `⌘↵` | `Ctrl+Enter` |
+| Smart Find / Replace | `⌘F` / `⌘H` | `Ctrl+F` / `Ctrl+H` |
+| Create Snapshot | `⌘⇧S` | `Ctrl+Shift+S` |
+| Zen Writing Mode | `⌘⇧Z` | `Ctrl+Shift+Z` |
+| Forward SyncTeX (line → PDF) | `⌘J` | `Ctrl+J` |
+| Insert Citation | `⌘⇧C` | `Ctrl+Shift+C` |
+| Switch Research Hub tabs | `⌘1`–`⌘8` | `Ctrl+1`–`Ctrl+8` |
+| Reader Highlight / Note / Area tool | `H` / `N` / `A` | `H` / `N` / `A` |
+
+---
 
 ## FAQ
 
-**Is PreReviseResearch free?**
-Yes. It's free and open source under the [Apache 2.0 license](LICENSE).
+**Is PreReviseResearch free and private?**
+Yes. Core PreReviseResearch is free and open source under the [Apache 2.0 license](LICENSE). Your library (`prr.sqlite`, `pdfs/`, `projects/`) lives in one plain local folder you control—sync it via iCloud, Dropbox, OneDrive, or Private GitHub repositories. There is no telemetry and no mandatory cloud account.
 
-**Is it a Zotero or Mendeley alternative?**
-It covers the core of a reference manager: DOI/arXiv import, PDF storage, annotations, tags, collections and BibTeX export. It can import your Zotero library directly. Unlike Zotero, it also includes a LaTeX editor and a submission tracker, so references flow straight into your paper.
+**Does the AI Detector send my unpublished paper to the cloud?**
+No. The universal AI detector runs **100% locally on your CPU** using embedded Rust weights—your drafts and PDFs never leave your computer.
 
-**Can I use it as an offline Overleaf alternative?**
-Yes. It compiles LaTeX locally with Tectonic, so you can write on a plane. The first compile of a new document class downloads its packages; after that, everything works offline. Overleaf projects can be copied in and compiled as they are.
+**Do my co-authors or professors need Git or TeX Live installed?**
+No. Both the **Tectonic** LaTeX engine and the **GitHub collaboration client** are built straight into PreReviseResearch.
 
-**Do I need to install TeX Live or MiKTeX?**
-No. The LaTeX engine is bundled with the app.
+**How does Live P2P Editing protect unpublished manuscripts?**
+Live editing uses **Yjs CRDT over DTLS-encrypted WebRTC DataChannels**. A lightweight signaling relay only helps co-authors establish the peer-to-peer connection—manuscript content flows directly between co-authors' computers and is saved only to your local disk and your private GitHub repository.
 
-**Does it support biblatex/biber?**
-Not yet; Tectonic doesn't support biber. Templates use natbib and BibTeX, which most journals accept.
+**Does it support `biblatex`/`biber`?**
+Not yet; Tectonic currently supports BibTeX/`natbib`, which works with IEEE, ACM, Springer, Elsevier, ACL, and NeurIPS templates out of the box.
 
-**Does it use AI or send my papers anywhere?**
-No. Version 1 has no AI features, and your PDFs, notes and manuscripts never leave your computer.
-
-**Which platforms are supported?**
-macOS 11+ (Apple Silicon and Intel) and Windows 10/11 (x64). Linux isn't planned for now.
-
-**How do updates work?**
-The app checks GitHub Releases at start-up and every few hours. When a new version is out, a banner offers **Update & restart**. Updates are verified with a signing key before they're installed.
+---
 
 ## Build from source
 
-PreReviseResearch is built with [Tauri 2](https://tauri.app) (Rust), React 19, TypeScript, Vite, Tailwind CSS, CodeMirror 6, pdf.js, SQLite (FTS5) and Tectonic.
+Built with [Tauri 2](https://tauri.app) (Rust), React 19, TypeScript, Vite, Tailwind CSS 4, CodeMirror 6, Yjs, pdf.js, SQLite (FTS5), and Tectonic.
 
-Requires Node ≥ 20, [pnpm](https://pnpm.io), Rust (pinned by `rust-toolchain.toml`) and, on macOS, the Xcode Command Line Tools. On Windows, you need the [Tauri prerequisites](https://tauri.app/start/prerequisites/).
+Requires Node ≥ 20, [pnpm](https://pnpm.io), Rust (pinned in `rust-toolchain.toml`), and platform build tools ([Tauri prerequisites](https://tauri.app/start/prerequisites/)).
 
 ```sh
 pnpm install
-pnpm tauri dev                        # run the app (downloads the Tectonic sidecar first)
-pnpm typecheck && pnpm test           # frontend checks
-cd src-tauri && cargo test            # backend tests
-pnpm tauri build                      # build an installer for your platform
+pnpm tauri dev          # run dev app (isolated from production library/settings)
+pnpm check              # run full frontend (tsc, vitest, vite build) + backend (cargo test, clippy) checks
+pnpm tauri build        # build platform installer
 ```
 
-Project layout:
-- `src-tauri/src/` is the Rust backend: library, import/export, PDF annotations, LaTeX projects and compilation, tracker, snapshots.
-- `src/` is the React UI.
-
-See [`docs/ROADMAP.md`](docs/ROADMAP.md) for status and plans, and [`docs/RELEASING.md`](docs/RELEASING.md) for how releases and auto-updates work.
-
-## Contributing
-
-Issues and pull requests are welcome: bug reports, journal templates, reviewer-comment formats the splitter misses, and translations. Please run the checks above before opening a PR.
+See [`docs/ROADMAP.md`](docs/ROADMAP.md) for milestone status and [`docs/RELEASING.md`](docs/RELEASING.md) for release & code-signing details.
 
 ## License
 
@@ -149,4 +156,4 @@ Issues and pull requests are welcome: bug reports, journal templates, reviewer-c
 
 ---
 
-<sub>**Keywords:** research paper manager · reference manager · citation manager · academic writing app · LaTeX editor for Mac and Windows · offline Overleaf alternative · Zotero alternative · Mendeley alternative · PDF annotation tool for researchers · BibTeX manager · literature review tool · thesis writing software · journal submission tracker · peer review response letter generator · PhD student tools · graduate research software</sub>
+<sub>**Keywords:** research paper manager · reference manager · citation manager · academic writing app · offline Overleaf alternative · Zotero alternative · PDF annotation tool · LaTeX editor for Mac and Windows · latexdiff PDF · literature comparison matrix · journal submission tracker · peer review response letter · offline AI detector for researchers · collaborative LaTeX editor · PhD student tools</sub>

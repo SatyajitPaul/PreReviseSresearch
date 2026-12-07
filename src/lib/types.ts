@@ -670,3 +670,10 @@ export interface GitHubImportResult {
   bibImportedCount: number;
   detectedMainFile: string;
 }
+
+export interface PdfAnnotExportResult {
+  outPath: string;
+  annotationsWritten: number;
+  pagesUpdated: number;
+  bytesWritten: number;
+}

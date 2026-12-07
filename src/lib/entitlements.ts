@@ -69,17 +69,37 @@ export function getFeatureAccess(tier: PlanTier = getActivePlanTier()): FeatureA
 }
 
 /**
+ * Returns true when a release build has `VITE_COLLAB_SIGNALING_URL` baked in at build time.
+ */
+export function hasBuiltInSignalingUrl(): boolean {
+  const envUrl = (import.meta.env?.VITE_COLLAB_SIGNALING_URL as string | undefined)?.trim();
+  return Boolean(envUrl);
+}
+
+/**
+ * Only show/allow overriding the signaling URL in development builds or self-hosted builds
+ * compiled without a built-in `VITE_COLLAB_SIGNALING_URL`.
+ */
+export function canConfigureSignalingUrl(): boolean {
+  return Boolean(import.meta.env?.DEV) || !hasBuiltInSignalingUrl();
+}
+
+/**
  * Returns the configured WebRTC signaling server URL (or `"local"` for same-device testing).
- * Checks user override in `localStorage` first, then `VITE_COLLAB_SIGNALING_URL`.
+ * In production builds with a built-in URL, returns the built-in URL directly so users
+ * cannot accidentally break collaboration; otherwise checks `localStorage` first.
  */
 export function getCollabSignalingUrl(): string {
+  const envUrl = (import.meta.env?.VITE_COLLAB_SIGNALING_URL as string | undefined)?.trim() ?? "";
+  if (envUrl && !import.meta.env?.DEV) {
+    return envUrl;
+  }
   const storage = safeLocalStorage();
   const saved = storage?.getItem(SIGNALING_URL_STORAGE_KEY)?.trim();
   if (saved) {
     return saved;
   }
-  const envUrl = (import.meta.env?.VITE_COLLAB_SIGNALING_URL as string | undefined)?.trim();
-  return envUrl ?? "";
+  return envUrl;
 }
 
 /**

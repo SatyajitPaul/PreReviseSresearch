@@ -1,6 +1,8 @@
 //! PDF annotations (highlights, notes, areas), per-item notes and reading position.
 //! See docs/contracts/m4-reader.md.
 
+pub mod pdf_embed;
+
 use crate::db::Library;
 use crate::error::{AppError, AppResult};
 use rusqlite::{params, OptionalExtension, Row};

@@ -66,6 +66,7 @@ import type {
   GitHubInvitation,
   GitHubRepoSummary,
   GitHubSyncResult,
+  PdfAnnotExportResult,
 } from "./types";
 
 // Typed wrappers around Tauri commands (see src-tauri/src/commands.rs).
@@ -134,6 +135,8 @@ export const api = {
   setLastPage: (itemId: number, page: number) => invoke<void>("set_last_page", { itemId, page }),
   exportAnnotationsMarkdown: (itemId: number) =>
     invoke<string>("export_annotations_markdown", { itemId }),
+  exportAnnotatedPdf: (itemId: number, destPath: string) =>
+    invoke<PdfAnnotExportResult>("export_annotated_pdf", { itemId, destPath }),
 
   // writing projects
   listTemplates: () => invoke<TemplateInfo[]>("list_templates"),

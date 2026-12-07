@@ -112,9 +112,9 @@ Tests after M7: **159 Rust** (1 ignored manual test), **208 Vitest**, clippy `-D
 - **PDF preview in the editor** *(✅ Done)*: Text selection enabled via pdf.js `TextLayer` alongside SyncTeX double-click jump.
 - **Big-PDF check:** open a 1,000-page PDF at a saved `lastPage` and confirm the reader lands there and stays put (L1 lazy page sizes). Pages of mixed sizes are the most likely trouble spot.
 - **Real Zotero import test** on an actual `~/Zotero/zotero.sqlite`.
-- **Windows drag-and-drop:** library rows dragged onto sidebar collections may not work while Tauri's native file-drop is on. "Add to…" exists as a workaround.
+- **Windows drag-and-drop** *(✅ Done)*: Pointer-event internal drag-and-drop (`internalDrag.ts`) works identically on Windows WebView2 and macOS WKWebView alongside Tauri's native OS PDF file-drop.
 - **Bibliography tools:** biblatex/biber isn't supported (a Tectonic limitation), so templates use natbib/BibTeX. Consider an offline Tectonic bundle for first-run without internet.
-- **PDF annotations:** optionally write them back into the PDF file.
+- **PDF annotations** *(✅ Done)*: Non-destructive ISO 32000-1 incremental PDF export (`pdf_embed.rs`) embeds highlights, sticky notes, and area boxes into a shareable annotated PDF (`Export → PDF` in Reader).
 - **Cleanup:**
   - Unused template files `src/App.css`, `src/assets/react.svg`, `public/tauri.svg`, `public/vite.svg`.
   - Old agent worktrees under `.claude/worktrees/` (about 1.3 GB, all merged). Remove with `git worktree remove <path>` after asking the user. Some hold untracked scratch files whose deletion was held by permissions.
@@ -148,7 +148,7 @@ PreReviseResearch v0.1.6+ already unifies **Library + PDF Reader + LaTeX Editor 
 ### 5.3 Next-Gen Offline AI Detector & Privacy-First Pro Tier
 | Idea | Researcher Pain Point Solved | Offline / Low-Spec? | Complexity | Est. Time (AI team / Solo) |
 |---|---|---|---|---|
-| **Empirically Trained Academic `model.json` (v2)** | Train `scripts/ai_detector/train_model.py` on real open academic human-vs-LLM corpora (arXiv/ACL/PubMed vs. GPT-4/Claude/Gemini/Llama rewrites) while staying `< 400 KB`. | 100% offline (~30 ms CPU) | Medium–High | 2–3 days / 1–2 wks |
+| **Empirically Trained Academic `model.json` (v2)** *(✅ Done)* | Empirically trained & Platt-calibrated `hybrid-tfidf-stylometry-lr-v2-universal` (~59 KB, 850 word 1–3-grams + 300 char 3–5-grams + 16 stylometry features) via `scripts/ai_detector/build_universal_academic_corpus.py` + `train_model.py` (with pure-Python L-BFGS fallback), protecting non-native L2 human prose while flagging modern LLM prose. | 100% offline (~30 ms CPU) | Medium–High | Done |
 | **Personal Writing Baseline Calibration** *(Skipped by design)* | Intentionally kept universal (no personal baseline tuning) so manuscripts are screened against standard submission AI detectors consistently. | 100% offline | — | — |
 | **Humanize & Academic Polish (Pro / BYOK / Local Ollama)** *(Deferred — Pro)* | Turn `Humanize (Pro · Soon)` into a side-by-side diff rewriter preserving `\cite{}`, `$math$`, and technical accuracy — supporting PreReviseResearch Pro, BYOK (Claude/OpenAI/Gemini), or 100% local Ollama. | Hybrid (local Ollama or cloud Pro) | High | 2–4 days (BYOK/Ollama) / 1–2 wks (full Pro billing/auth) |
 | **"Reviewer 2" Pre-Submission Simulator (Pro / BYOK)** *(Deferred — Pro)* | Generates a realistic mock peer review (Strengths, Weaknesses, Missing Baselines, Clarity) straight into a "Mock Review" round in Tracker to catch methodology gaps before submission. | Hybrid (local Ollama or cloud Pro) | Medium–High | 1.5–3 days / 1–1.5 wks |

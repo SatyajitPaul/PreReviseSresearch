@@ -24,6 +24,7 @@ import {
   useRefreshLibrary,
   useTags,
 } from "@/lib/queries";
+import { useInternalDrag } from "./internalDrag";
 import { useLibraryUi, type View } from "./store";
 
 function sameView(a: View, b: View) {
@@ -32,6 +33,7 @@ function sameView(a: View, b: View) {
 
 export function LibrarySidebar() {
   const { view, setView, selected } = useLibraryUi();
+  const overCollectionId = useInternalDrag((s) => s.overCollectionId);
   const { data: collections = [] } = useCollections();
   const { data: tags = [] } = useTags();
   const { data: projects = [] } = useProjects();
@@ -80,15 +82,19 @@ export function LibrarySidebar() {
     await refresh();
   }
 
-  // Accept item drags from the table onto collections.
+  // Accept item drags from the table onto collections (HTML5 fallback alongside pointer drag).
   async function dropOn(collectionId: number, e: React.DragEvent) {
     e.preventDefault();
     const raw = e.dataTransfer.getData("application/x-prr-items");
     if (!raw) return;
-    const ids: number[] = JSON.parse(raw);
-    await api.addToCollection(collectionId, ids);
-    await refresh();
-    toast.success(`Added ${ids.length} item${ids.length > 1 ? "s" : ""} to collection`);
+    try {
+      const ids: number[] = JSON.parse(raw);
+      await api.addToCollection(collectionId, ids);
+      await refresh();
+      toast.success(`Added ${ids.length} item${ids.length > 1 ? "s" : ""} to collection`);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
   }
 
   const Row = ({
@@ -98,6 +104,8 @@ export function LibrarySidebar() {
     count,
     extra,
     onDrop,
+    dropCollectionId,
+    isDropTarget,
   }: {
     v: View;
     icon: React.ReactNode;
@@ -105,11 +113,18 @@ export function LibrarySidebar() {
     count?: number;
     extra?: React.ReactNode;
     onDrop?: (e: React.DragEvent) => void;
+    dropCollectionId?: number;
+    isDropTarget?: boolean;
   }) => (
     <div
+      data-collection-drop={dropCollectionId}
       className={clsx(
-        "group flex h-7 cursor-default items-center gap-2 rounded-md px-2 text-[13px]",
-        sameView(view, v) ? "bg-accent-soft text-accent font-medium" : "hover:bg-line/40",
+        "group flex h-7 cursor-default items-center gap-2 rounded-md px-2 text-[13px] transition-colors",
+        isDropTarget
+          ? "ring-2 ring-accent bg-accent-soft text-accent font-medium"
+          : sameView(view, v)
+            ? "bg-accent-soft text-accent font-medium"
+            : "hover:bg-line/40",
       )}
       onClick={() => setView(v)}
       onDragOver={onDrop ? (e) => e.preventDefault() : undefined}
@@ -195,6 +210,8 @@ export function LibrarySidebar() {
             icon={<Folder size={14} />}
             label={c.name}
             count={c.count}
+            dropCollectionId={c.id}
+            isDropTarget={overCollectionId === c.id}
             onDrop={(e) => dropOn(c.id, e)}
             extra={
               <span className="hidden gap-1 group-hover:flex">

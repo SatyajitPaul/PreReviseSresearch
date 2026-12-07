@@ -52,6 +52,27 @@ export function RightSidebar({
   onDelete: (id: number) => void;
 }) {
   const [tab, setTab] = useState<"annotations" | "notes">("annotations");
+  const [exportingPdf, setExportingPdf] = useState(false);
+
+  async function exportAnnotatedPdf() {
+    if (!item.pdfPath) return toast.info("No PDF attached to export.");
+    const path = await save({
+      defaultPath: `${item.citekey || "paper"}-annotated.pdf`,
+      filters: [{ name: "PDF Document", extensions: ["pdf"] }],
+    }).catch(() => null);
+    if (!path) return;
+    setExportingPdf(true);
+    try {
+      const res = await api.exportAnnotatedPdf(item.id, path);
+      toast.success(
+        `Exported annotated PDF (${res.annotationsWritten} annotation${res.annotationsWritten === 1 ? "" : "s"} on ${res.pagesUpdated} page${res.pagesUpdated === 1 ? "" : "s"})`,
+      );
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setExportingPdf(false);
+    }
+  }
 
   async function exportNotes() {
     let md: string;
@@ -86,11 +107,19 @@ export function RightSidebar({
         </TabBtn>
         <div className="flex-1" />
         <button
+          title="Save a copy of this PDF with all highlights, notes, and areas embedded inside"
+          disabled={exportingPdf || !item.pdfPath}
+          onClick={() => void exportAnnotatedPdf()}
+          className="flex h-6 items-center gap-1 rounded px-1.5 text-muted hover:bg-sunken hover:text-ink disabled:opacity-40"
+        >
+          <Download size={12} /> {exportingPdf ? "Saving…" : "PDF"}
+        </button>
+        <button
           title="Export notes and highlights as Markdown"
           onClick={exportNotes}
           className="flex h-6 items-center gap-1 rounded px-1.5 text-muted hover:bg-sunken hover:text-ink"
         >
-          <Download size={13} /> Export
+          <Download size={12} /> MD
         </button>
       </div>
       {tab === "annotations" ? (

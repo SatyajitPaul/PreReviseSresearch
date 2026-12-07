@@ -115,6 +115,7 @@ pub fn run() {
             annotation_commands::save_item_note,
             annotation_commands::set_last_page,
             annotation_commands::export_annotations_markdown,
+            annotation_commands::export_annotated_pdf,
             tracker_commands::list_tracker_cards,
             tracker_commands::set_project_stage,
             tracker_commands::list_stage_history,

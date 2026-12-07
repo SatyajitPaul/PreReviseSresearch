@@ -466,7 +466,9 @@ export function GitHubSignInModal({ open, onClose, onSignedIn }: Props) {
             >
               <span className="flex items-center gap-2">
                 <KeyRound size={14} className="text-muted" />
-                Use a GitHub Access Token / Configure OAuth App
+                {Boolean(import.meta.env.DEV) || !status?.hasClientId
+                  ? "Use a GitHub Access Token / Configure OAuth App"
+                  : "Sign in with a GitHub Access Token (optional)"}
               </span>
               {advancedOpen ? (
                 <ChevronDown size={15} className="text-muted" />
@@ -529,37 +531,41 @@ export function GitHubSignInModal({ open, onClose, onSignedIn }: Props) {
                   </div>
                 </form>
 
-                <div className="border-t border-line" />
+                {(Boolean(import.meta.env.DEV) || !status?.hasClientId) && (
+                  <>
+                    <div className="border-t border-line" />
 
-                {/* Option 2: Configure OAuth App Client ID */}
-                <form onSubmit={handleSaveClientId} className="space-y-2.5">
-                  <Field
-                    label="GitHub OAuth App Client ID"
-                    hint="Optional: save an OAuth App Client ID (from your lab or GitHub Developer Settings) to enable one-click browser sign-in above."
-                  >
-                    <div className="flex gap-2">
-                      <Input
-                        value={clientIdInput}
-                        onChange={(e) => setClientIdInput(e.target.value)}
-                        placeholder="Ov23li…"
-                        className="font-mono text-xs"
-                      />
-                      <Button
-                        type="submit"
-                        variant="secondary"
-                        disabled={
-                          savingClientId || clientIdInput.trim() === (status?.clientId || "")
-                        }
+                    {/* Option 2: Configure OAuth App Client ID (Dev / self-hosted builds only) */}
+                    <form onSubmit={handleSaveClientId} className="space-y-2.5">
+                      <Field
+                        label="GitHub OAuth App Client ID"
+                        hint="Optional (self-hosted builds): save an OAuth App Client ID to enable one-click browser sign-in above."
                       >
-                        {savingClientId ? (
-                          <Loader2 size={13} className="animate-spin" />
-                        ) : (
-                          "Save Client ID"
-                        )}
-                      </Button>
-                    </div>
-                  </Field>
-                </form>
+                        <div className="flex gap-2">
+                          <Input
+                            value={clientIdInput}
+                            onChange={(e) => setClientIdInput(e.target.value)}
+                            placeholder="Ov23li…"
+                            className="font-mono text-xs"
+                          />
+                          <Button
+                            type="submit"
+                            variant="secondary"
+                            disabled={
+                              savingClientId || clientIdInput.trim() === (status?.clientId || "")
+                            }
+                          >
+                            {savingClientId ? (
+                              <Loader2 size={13} className="animate-spin" />
+                            ) : (
+                              "Save Client ID"
+                            )}
+                          </Button>
+                        </div>
+                      </Field>
+                    </form>
+                  </>
+                )}
               </div>
             )}
           </div>

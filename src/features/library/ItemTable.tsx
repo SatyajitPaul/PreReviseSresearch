@@ -9,6 +9,13 @@ import { api, errorMessage } from "@/lib/ipc";
 import { authorShort, relativeDate } from "@/lib/format";
 import { useRefreshLibrary } from "@/lib/queries";
 import type { Item, ItemUsageSummary } from "@/lib/types";
+import {
+  findCollectionDropTarget,
+  formatDragLabel,
+  hasExceededDragThreshold,
+  resolveDraggedIds,
+  useInternalDrag,
+} from "./internalDrag";
 import { useLibraryUi } from "./store";
 
 type SortKey = "title" | "authors" | "year" | "venue" | "addedAt";
@@ -29,11 +36,23 @@ export function ItemTable({
   projectNames?: Map<number, string>;
 }) {
   const { selected, select, query } = useLibraryUi();
+  const draggingIds = useInternalDrag((s) => s.draggingIds);
+  const dragLabel = useInternalDrag((s) => s.label);
+  const dragX = useInternalDrag((s) => s.x);
+  const dragY = useInternalDrag((s) => s.y);
   const [sort, setSort] = useState<{ key: SortKey; asc: boolean }>({ key: "addedAt", asc: false });
   const anchor = useRef<number | null>(null);
+  const suppressClickRef = useRef(false);
+  const cleanupDragRef = useRef<(() => void) | null>(null);
   const refresh = useRefreshLibrary();
   const bodyRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    return () => {
+      cleanupDragRef.current?.();
+    };
+  }, []);
 
   const sorted = useMemo(() => {
     const val = (it: Item): string | number => {
@@ -59,6 +78,10 @@ export function ItemTable({
   }, [items, sort]);
 
   function onRowClick(e: React.MouseEvent, index: number) {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      return;
+    }
     const id = sorted[index].id;
     if (e.shiftKey && anchor.current != null) {
       const a = sorted.findIndex((i) => i.id === anchor.current);
@@ -71,6 +94,107 @@ export function ItemTable({
       select([id]);
       anchor.current = id;
     }
+  }
+
+  function onRowPointerDown(e: React.PointerEvent, item: Item) {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, a, input, textarea, select, [role='button']")) return;
+
+    cleanupDragRef.current?.();
+
+    const pointerId = e.pointerId;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const ids = resolveDraggedIds(item.id, selected);
+    const label = formatDragLabel(ids, item.title);
+    let started = false;
+    let prevUserSelect: string | null = null;
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerCancel);
+      window.removeEventListener("keydown", onKeyDown);
+      if (prevUserSelect !== null) {
+        document.body.style.userSelect = prevUserSelect;
+        prevUserSelect = null;
+      }
+      if (started) {
+        useInternalDrag.getState().clear();
+      }
+      if (cleanupDragRef.current === cleanup) {
+        cleanupDragRef.current = null;
+      }
+    };
+
+    const onPointerMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      if (!started) {
+        if (!hasExceededDragThreshold(startX, startY, ev.clientX, ev.clientY)) return;
+        started = true;
+        prevUserSelect = document.body.style.userSelect;
+        document.body.style.userSelect = "none";
+        window.getSelection()?.removeAllRanges();
+        const over = findCollectionDropTarget(
+          document.elementFromPoint(ev.clientX, ev.clientY),
+        );
+        useInternalDrag.getState().start(ids, label, ev.clientX, ev.clientY);
+        if (over != null) {
+          useInternalDrag.getState().move(ev.clientX, ev.clientY, over);
+        }
+        return;
+      }
+      const over = findCollectionDropTarget(
+        document.elementFromPoint(ev.clientX, ev.clientY),
+      );
+      useInternalDrag.getState().move(ev.clientX, ev.clientY, over);
+    };
+
+    const onPointerUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      const wasStarted = started;
+      const over = wasStarted
+        ? findCollectionDropTarget(document.elementFromPoint(ev.clientX, ev.clientY))
+        : null;
+      cleanup();
+      if (!wasStarted) return;
+
+      suppressClickRef.current = true;
+      window.setTimeout(() => {
+        suppressClickRef.current = false;
+      }, 0);
+
+      if (over != null) {
+        void (async () => {
+          try {
+            await api.addToCollection(over, ids);
+            await refresh();
+            toast.success(`Added ${ids.length} item${ids.length > 1 ? "s" : ""} to collection`);
+          } catch (err) {
+            toast.error(errorMessage(err));
+          }
+        })();
+      }
+    };
+
+    const onPointerCancel = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      cleanup();
+    };
+
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        if (started) ev.preventDefault();
+        cleanup();
+      }
+    };
+
+    cleanupDragRef.current = cleanup;
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerCancel);
+    window.addEventListener("keydown", onKeyDown);
   }
 
   function openPdf(item: Item) {
@@ -185,18 +309,14 @@ export function ItemTable({
               data-id={it.id}
               role="option"
               aria-selected={isSel}
-              draggable
-              onDragStart={(e) => {
-                const ids = isSel ? selected : [it.id];
-                e.dataTransfer.setData("application/x-prr-items", JSON.stringify(ids));
-                e.dataTransfer.effectAllowed = "copy";
-              }}
+              onPointerDown={(e) => onRowPointerDown(e, it)}
               onClick={(e) => onRowClick(e, i)}
               onDoubleClick={() => openPdf(it)}
               className={clsx(
                 cols,
                 "h-9 cursor-default items-center border-b border-line/50 px-3 text-[13px]",
                 isSel ? "bg-accent-soft" : "hover:bg-sunken/70",
+                draggingIds.includes(it.id) && "opacity-60",
               )}
             >
               <span
@@ -250,6 +370,16 @@ export function ItemTable({
           );
         })}
       </div>
+      {draggingIds.length > 0 && (
+        <div
+          aria-hidden="true"
+          style={{ left: dragX + 12, top: dragY + 12 }}
+          className="pointer-events-none fixed z-50 flex max-w-xs items-center gap-1.5 rounded-md border border-accent bg-panel px-2.5 py-1.5 text-[12px] font-medium text-ink shadow-lg"
+        >
+          <FileText size={13} className="shrink-0 text-accent" />
+          <span className="truncate">{dragLabel}</span>
+        </div>
+      )}
     </div>
   );
 }
