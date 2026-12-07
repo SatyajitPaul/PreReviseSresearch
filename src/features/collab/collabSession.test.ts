@@ -206,4 +206,24 @@ describe("CollabSession", () => {
     expect(c1).toBe(c2);
     expect(PEER_COLORS).toContain(c1);
   });
+
+  it("preserves full main.tex content across immediate enter-live -> edit -> leave-live cycle", () => {
+    const sess = makeSession({ name: "Prof. Rao", login: "profrao", peerId: "peer-rao" });
+    const initialLatex =
+      "\\documentclass{article}\n\\begin{document}\n\\section{Introduction}\nHello!\n\\end{document}\n";
+
+    // Entering live mode immediately hydrates the active file synchronously.
+    const yText = sess.hydrateFile("main.tex", initialLatex);
+    expect(yText.toString()).toBe(initialLatex);
+    expect(sess.getFileContent("main.tex")).toBe(initialLatex);
+
+    // Edit while live, then read before destroying (leave-live flow).
+    yText.insert(yText.length, "% Edited live\n");
+    const preservedOnExit = sess.getFileContent("main.tex");
+    expect(preservedOnExit).toBe(`${initialLatex}% Edited live\n`);
+    expect(sess.getSyncedFilePaths()).toContain("main.tex");
+
+    sess.destroy();
+    expect(preservedOnExit.length).toBeGreaterThan(0);
+  });
 });

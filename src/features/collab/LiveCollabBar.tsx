@@ -97,8 +97,8 @@ export function LiveCollabBar({
         : "bg-muted";
 
   const saveTitle = isLinked
-    ? `Save a versioned checkpoint of merged live edits to ${project.githubOwner}/${project.githubRepo} with co-author attribution`
-    : "Save a versioned checkpoint of merged live edits";
+    ? `Save everyone's live edits as a version on GitHub (${project.githubOwner}/${project.githubRepo})`
+    : "Save a version of your live edits";
 
   const inviteTitle = isLinked
     ? `Invite co-authors to ${project.githubOwner}/${project.githubRepo}`
@@ -177,7 +177,7 @@ export function LiveCollabBar({
         size="sm"
         variant="ghost"
         onClick={onToggleLive}
-        title="Leave live editing session"
+        title={isLinked ? "Leave live editing and save latest edits to GitHub" : "Leave live editing"}
         className="!h-5 !px-1.5 !text-[11px]"
       >
         <LogOut size={11} />

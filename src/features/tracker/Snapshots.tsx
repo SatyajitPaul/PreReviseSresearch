@@ -23,6 +23,10 @@ import {
   type UnifiedHistoryItem,
 } from "@/features/collab/historyTypes";
 import { SharePaperModal } from "@/features/collab/SharePaperModal";
+import {
+  formatSnapshotToast,
+  syncSnapshotToGitHubIfConnected,
+} from "@/features/collab/githubAutoSync";
 import { api, errorMessage } from "@/lib/ipc";
 import { keys, useRestoreSnapshot, useSnapshotDiff, useSnapshotNow, useSnapshots } from "@/lib/queries";
 import type { Project } from "@/lib/types";
@@ -53,6 +57,7 @@ export function Snapshots({ project }: { project: Project }) {
   const snap = useSnapshotNow(project.id);
   const restoreLocal = useRestoreSnapshot(project.id);
   const [restoringGh, setRestoringGh] = useState(false);
+  const [syncingGh, setSyncingGh] = useState(false);
 
   const [filter, setFilter] = useState<HistoryFilter>("all");
   const [message, setMessage] = useState("");
@@ -130,17 +135,65 @@ export function Snapshots({ project }: { project: Project }) {
 
   const activeDiff = fromItem?.source === "github" ? ghDiff : localDiff;
 
-  const takeSnapshot = () => {
+  const takeSnapshot = async () => {
     const msg = message.trim() || "Manual snapshot";
-    snap.mutate(msg, {
-      onSuccess: (s) => {
-        setMessage("");
-        setFromKey(`local:${s.id}`);
-        setToKey(CURRENT);
+    try {
+      const s = await snap.mutateAsync(msg);
+      setMessage("");
+      setFromKey(`local:${s.id}`);
+      setToKey(CURRENT);
+
+      if (hasGitHub) {
+        setSyncingGh(true);
+        try {
+          const outcome = await syncSnapshotToGitHubIfConnected(project, msg);
+          qc.invalidateQueries({ queryKey: keys.project(project.id) });
+          qc.invalidateQueries({ queryKey: keys.projects });
+          qc.invalidateQueries({ queryKey: keys.projectFiles(project.id) });
+          qc.invalidateQueries({ queryKey: keys.snapshots(project.id) });
+          void refetchGh();
+          const notice = formatSnapshotToast(s.shortId, outcome);
+          if (notice.kind === "success") toast.success(notice.text);
+          else toast.info(notice.text);
+          if (outcome.kind === "conflict") setShareOpen(true);
+        } finally {
+          setSyncingGh(false);
+        }
+      } else {
         toast.success(`Snapshot ${s.shortId} saved`);
-      },
-      onError: (e) => toast.error(errorMessage(e)),
-    });
+      }
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
+  };
+
+  const syncNow = async () => {
+    if (!hasGitHub || syncingGh) return;
+    setSyncingGh(true);
+    try {
+      const outcome = await syncSnapshotToGitHubIfConnected(project, "Sync paper updates");
+      qc.invalidateQueries({ queryKey: keys.project(project.id) });
+      qc.invalidateQueries({ queryKey: keys.projects });
+      qc.invalidateQueries({ queryKey: keys.projectFiles(project.id) });
+      qc.invalidateQueries({ queryKey: keys.snapshots(project.id) });
+      void refetchGh();
+      if (outcome.kind === "synced") {
+        toast.success(
+          outcome.status === "up_to_date"
+            ? "Already up to date with GitHub"
+            : outcome.summary || "Synced with GitHub",
+        );
+      } else if (outcome.kind === "conflict") {
+        toast.info("A co-author edited the same lines — choose which version to keep.");
+        setShareOpen(true);
+      } else if (outcome.kind === "offline") {
+        toast.info("Couldn't reach GitHub right now — your local files are safe.");
+      } else {
+        setShareOpen(true);
+      }
+    } finally {
+      setSyncingGh(false);
+    }
   };
 
   const doRestore = async (item: UnifiedHistoryItem) => {
@@ -187,13 +240,15 @@ export function Snapshots({ project }: { project: Project }) {
           className="flex shrink-0 gap-2 border-b border-line p-3"
           onSubmit={(e) => {
             e.preventDefault();
-            takeSnapshot();
+            void takeSnapshot();
           }}
         >
           <Input
             value={message}
             onChange={(e) => setMessage(e.target.value)}
-            placeholder="Label this version (optional)"
+            placeholder={
+              hasGitHub ? "What did you change? (saves & syncs)" : "Label this version (optional)"
+            }
             aria-label="Snapshot message"
             className="h-7 text-[12px]"
           />
@@ -201,10 +256,20 @@ export function Snapshots({ project }: { project: Project }) {
             size="sm"
             variant="primary"
             type="submit"
-            disabled={snap.isPending}
-            title="Save a local snapshot now (↵)"
+            disabled={snap.isPending || syncingGh}
+            title={
+              hasGitHub
+                ? "Save a snapshot and automatically sync it to GitHub (↵)"
+                : "Save a local snapshot now (↵)"
+            }
+            className="shrink-0"
           >
-            {snap.isPending ? <Loader2 size={13} className="animate-spin" /> : <Camera size={13} />} Save
+            {snap.isPending || syncingGh ? (
+              <Loader2 size={13} className="animate-spin" />
+            ) : (
+              <Camera size={13} />
+            )}
+            {hasGitHub ? "Save & Sync" : "Save"}
           </Button>
         </form>
 
@@ -360,20 +425,43 @@ export function Snapshots({ project }: { project: Project }) {
           })}
         </div>
 
-        {/* Advanced: Custom Git Remote (Overleaf / GitLab) kept neatly tucked away */}
+        {/* Bottom sync footer: hide Custom Git URL when already linked to GitHub */}
         <div className="shrink-0 border-t border-line px-2.5 py-2">
-          <button
-            type="button"
-            onClick={() => setShowAdvancedGit((v) => !v)}
-            className="flex w-full items-center gap-1 text-[11px] text-muted hover:text-ink"
-          >
-            {showAdvancedGit ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-            <span>Advanced: Custom Git URL (Overleaf / GitLab)</span>
-          </button>
-          {showAdvancedGit && (
-            <div className="mt-2">
-              <GitRemotePanel projectId={project.id} projectTitle={project.title} />
+          {hasGitHub ? (
+            <div className="flex items-center justify-between gap-2 text-[11px] text-muted">
+              <span
+                className="inline-flex min-w-0 items-center gap-1.5"
+                title={`Every snapshot automatically syncs to ${project.githubOwner}/${project.githubRepo}`}
+              >
+                <Cloud size={12} className="shrink-0 text-ok" />
+                <span className="truncate">Auto-syncs to GitHub</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => void syncNow()}
+                disabled={syncingGh}
+                className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-ink hover:bg-panel disabled:opacity-50"
+              >
+                <RefreshCw size={11} className={syncingGh ? "animate-spin" : undefined} />
+                {syncingGh ? "Syncing…" : "Sync now"}
+              </button>
             </div>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowAdvancedGit((v) => !v)}
+                className="flex w-full items-center gap-1 text-[11px] text-muted hover:text-ink"
+              >
+                {showAdvancedGit ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                <span>Advanced: Custom Git URL (Overleaf / GitLab)</span>
+              </button>
+              {showAdvancedGit && (
+                <div className="mt-2">
+                  <GitRemotePanel projectId={project.id} projectTitle={project.title} />
+                </div>
+              )}
+            </>
           )}
         </div>
       </aside>

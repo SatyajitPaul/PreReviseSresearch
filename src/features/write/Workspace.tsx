@@ -62,6 +62,11 @@ import { ProblemsPanel, type ProblemsTab } from "./ProblemsPanel";
 import { ReferencePdfPane } from "./ReferencePdfPane";
 import { LiveCollabBar } from "@/features/collab/LiveCollabBar";
 import { SharePaperModal } from "@/features/collab/SharePaperModal";
+import {
+  formatLeaveLiveToast,
+  formatSnapshotToast,
+  syncSnapshotToGitHubIfConnected,
+} from "@/features/collab/githubAutoSync";
 import type { CollabSession } from "@/features/collab/collabSession";
 import type { CollabConnectionState, CollabPeerInfo } from "@/features/collab/webrtcProvider";
 import { getCollabSignalingUrl } from "@/lib/entitlements";
@@ -152,6 +157,7 @@ export function Workspace() {
   // M9: Snapshot popover, Smart Find & Replace, and Offline AI Detector state.
   const [snapOpen, setSnapOpen] = useState(false);
   const [snapMsg, setSnapMsg] = useState("");
+  const [syncingSnap, setSyncingSnap] = useState(false);
   const snapshotMut = useSnapshotNow(id);
 
   const [findOpen, setFindOpen] = useState(false);
@@ -275,7 +281,10 @@ export function Workspace() {
       const t = saveTimers.current.get(path);
       if (t) clearTimeout(t);
       saveTimers.current.delete(path);
-      const content = editor.current?.content(path);
+      let content = editor.current?.content(path) ?? null;
+      if (content == null && collabRef.current?.getSyncedFilePaths().includes(path)) {
+        content = collabRef.current.getFileContent(path);
+      }
       if (content == null) return;
       await api.writeProjectFile(id, path, content);
       useWorkspace.getState().setDirty(path, false);
@@ -525,21 +534,88 @@ export function Workspace() {
   }, []);
 
   // ---------- Phase 2: Live P2P CRDT Collaboration ----------
-  const stopLiveCollab = useCallback(() => {
+  const stopLiveCollab = useCallback(async () => {
     const sess = collabRef.current;
     if (!sess) return;
     const active = useWorkspace.getState().active;
-    const currentContent = active ? sess.getFileContent(active) : null;
+    const editorText = active ? editor.current?.content(active) ?? null : null;
+    const crdtText = active ? sess.getFileContent(active) : null;
+    const trailers = sess.getCoAuthorTrailers();
+
+    // Never allow an unhydrated/empty CRDT Y.Text to wipe non-empty editor or disk content.
+    let safeText: string | null = editorText;
+    if (safeText == null || (safeText.length === 0 && crdtText && crdtText.length > 0)) {
+      safeText = crdtText && crdtText.length > 0 ? crdtText : safeText;
+    }
+    if (active && (safeText == null || safeText.length === 0)) {
+      try {
+        const diskText = await api.readProjectFile(id, active);
+        if (diskText.length > 0) safeText = diskText;
+      } catch {
+        // Keep whatever text we already have.
+      }
+    }
+
+    // Flush all dirty edits + any files updated via CRDT to disk before tearing down.
+    try {
+      await saveAll();
+      for (const syncedPath of sess.getSyncedFilePaths()) {
+        if (syncedPath === active) continue;
+        const syncedText = editor.current?.content(syncedPath) ?? sess.getFileContent(syncedPath);
+        if (syncedText.length > 0) {
+          await api.writeProjectFile(id, syncedPath, syncedText);
+          useWorkspace.getState().setDirty(syncedPath, false);
+        }
+      }
+      if (active && safeText != null) {
+        await api.writeProjectFile(id, active, safeText);
+        useWorkspace.getState().setDirty(active, false);
+      }
+    } catch {
+      // Proceed cleanly with teardown even if disk flush warned.
+    }
+
     sess.destroy();
     collabRef.current = null;
     setCollabActive(false);
     setCollabStatus("disconnected");
     setCollabPeers([]);
-    if (active && currentContent != null) {
-      editor.current?.rebind(active, currentContent);
+
+    if (active && safeText != null) {
+      editor.current?.rebind(active, safeText);
+      setActiveText(safeText);
     }
-    toast.info("Left live editing session");
-  }, []);
+
+    if (project && project.githubOwner && project.githubRepo) {
+      const outcome = await syncSnapshotToGitHubIfConnected(
+        project,
+        "Live co-authoring session",
+        trailers,
+      );
+      qc.invalidateQueries({ queryKey: keys.project(id) });
+      qc.invalidateQueries({ queryKey: keys.projects });
+      qc.invalidateQueries({ queryKey: keys.snapshots(id) });
+      qc.invalidateQueries({ queryKey: ["githubCommits", id] });
+      if (outcome.kind === "synced" && outcome.filesUpdated.length > 0) {
+        qc.invalidateQueries({ queryKey: keys.projectFiles(id) });
+        if (active && outcome.filesUpdated.includes(active)) {
+          api
+            .readProjectFile(id, active)
+            .then((fresh) => {
+              editor.current?.rebind(active, fresh);
+              setActiveText(fresh);
+            })
+            .catch(() => {});
+        }
+      }
+      const notice = formatLeaveLiveToast(outcome);
+      if (notice.kind === "success") toast.success(notice.text);
+      else toast.info(notice.text);
+      return;
+    }
+
+    toast.info("Left live editing");
+  }, [id, project, qc, saveAll]);
 
   useEffect(() => {
     return () => {
@@ -558,7 +634,7 @@ export function Workspace() {
   const startLiveCollab = useCallback(async () => {
     if (!project) return;
     if (!project.githubOwner || !project.githubRepo) {
-      toast.info("Publish or link this paper to GitHub first so co-authors can join the same live room.");
+      toast.info("Share this paper on GitHub first so you and your co-authors can edit live together.");
       setShareOpen(true);
       return;
     }
@@ -566,6 +642,29 @@ export function Workspace() {
     try {
       await saveAll();
       const auth = await api.githubAuthStatus();
+
+      // Quietly pull any latest co-author updates from GitHub before entering Live mode
+      // so everyone starts from the same shared baseline (offline errors are ignored).
+      const active = useWorkspace.getState().active;
+      if (auth.signedIn) {
+        try {
+          const synced = await api.githubSyncProject(id, "", [], []);
+          if (synced.status !== "conflict" && synced.filesUpdated.length > 0) {
+            qc.invalidateQueries({ queryKey: keys.project(id) });
+            qc.invalidateQueries({ queryKey: keys.projectFiles(id) });
+            qc.invalidateQueries({ queryKey: ["githubCommits", id] });
+            if (active && synced.filesUpdated.includes(active)) {
+              const fresh = await api.readProjectFile(id, active);
+              editor.current?.forget(active);
+              editor.current?.show(active, fresh);
+              setActiveText(fresh);
+            }
+          }
+        } catch {
+          // Offline or unreachable GitHub should never block live editing.
+        }
+      }
+
       const { CollabSession: SessionCtor, deriveRoomId } = await import(
         "@/features/collab/collabSession"
       );
@@ -584,7 +683,7 @@ export function Workspace() {
         self: {
           name: selfName,
           login: selfLogin,
-          activeFile: useWorkspace.getState().active ?? undefined,
+          activeFile: active ?? undefined,
         },
         onStatus: (s) => setCollabStatus(s),
         onPeersChange: (peers) => setCollabPeers(peers),
@@ -596,29 +695,31 @@ export function Workspace() {
         onChange(filePath, content);
       });
 
+      const curText = active
+        ? (editor.current?.content(active) ??
+          (await api.readProjectFile(id, active).catch(() => "")))
+        : "";
+
       collabRef.current = sess;
       setCollabActive(true);
       setCollabStatus(sess.getStatus());
       setCollabPeers(sess.getOnlinePeers());
 
-      const active = useWorkspace.getState().active;
       if (active) {
-        const curText = editor.current?.content(active) ?? "";
         editor.current?.rebind(active, curText);
+        setActiveText(editor.current?.content(active) ?? curText);
       }
 
       toast.success(
-        signalingUrl === "local"
-          ? "Live editing active (local P2P mode — set your Worker URL in Settings for internet co-authors)"
-          : "Live P2P editing started — co-authors on this paper can now edit with you in real time!",
+        "Live editing is on — co-authors on this paper can now edit with you in real time.",
       );
     } catch (e) {
       toast.error(errorMessage(e));
     }
-  }, [project, saveAll, onChange]);
+  }, [id, project, qc, saveAll, onChange]);
 
   const toggleLiveCollab = useCallback(() => {
-    if (collabActive) stopLiveCollab();
+    if (collabActive) void stopLiveCollab();
     else void startLiveCollab();
   }, [collabActive, stopLiveCollab, startLiveCollab]);
 
@@ -627,27 +728,37 @@ export function Workspace() {
     setSavingCheckpoint(true);
     try {
       await saveAll();
+      const msg = "Live co-authoring checkpoint";
+      const snap = await snapshotMut.mutateAsync(msg);
       const trailers = collabRef.current?.getCoAuthorTrailers() ?? [];
-      const res = await api.githubSyncProject(
-        id,
-        "Live co-authoring checkpoint",
-        trailers,
-        [],
-      );
+      const outcome = await syncSnapshotToGitHubIfConnected(project, msg, trailers);
       qc.invalidateQueries({ queryKey: keys.project(id) });
+      qc.invalidateQueries({ queryKey: keys.projects });
       qc.invalidateQueries({ queryKey: keys.snapshots(id) });
-      if (res.status === "conflict") {
-        toast.info("Co-author conflict detected — open Share · Sync to pick which version to keep.");
-        setShareOpen(true);
-      } else {
-        toast.success(res.summary || "Shared version saved to GitHub");
+      qc.invalidateQueries({ queryKey: ["githubCommits", id] });
+      const active = useWorkspace.getState().active;
+      if (outcome.kind === "synced" && outcome.filesUpdated.length > 0) {
+        qc.invalidateQueries({ queryKey: keys.projectFiles(id) });
+        if (active && outcome.filesUpdated.includes(active) && !collabRef.current) {
+          api
+            .readProjectFile(id, active)
+            .then((fresh) => {
+              editor.current?.rebind(active, fresh);
+              setActiveText(fresh);
+            })
+            .catch(() => {});
+        }
       }
+      const notice = formatSnapshotToast(snap.shortId, outcome);
+      if (notice.kind === "success") toast.success(notice.text);
+      else toast.info(notice.text);
+      if (outcome.kind === "conflict") setShareOpen(true);
     } catch (e) {
       toast.error(errorMessage(e));
     } finally {
       setSavingCheckpoint(false);
     }
-  }, [project, saveAll, id, qc]);
+  }, [project, saveAll, snapshotMut, id, qc]);
 
   const getCollabExtension = useCallback((path: string, initialDoc: string) => {
     const sess = collabRef.current;
@@ -693,17 +804,47 @@ export function Workspace() {
   }, [project, searchParams, runAiScan]);
 
   const handleCreateSnapshot = useCallback(async () => {
+    setSyncingSnap(true);
     try {
       await saveAll();
       const msg = snapMsg.trim() || "Editor snapshot";
       const snap = await snapshotMut.mutateAsync(msg);
       setSnapOpen(false);
       setSnapMsg("");
-      toast.success(`Snapshot ${snap.shortId} saved (“${snap.message}”)`);
+
+      if (project && project.githubOwner && project.githubRepo) {
+        const trailers = collabRef.current?.getCoAuthorTrailers() ?? [];
+        const outcome = await syncSnapshotToGitHubIfConnected(project, msg, trailers);
+        qc.invalidateQueries({ queryKey: keys.project(id) });
+        qc.invalidateQueries({ queryKey: keys.projects });
+        qc.invalidateQueries({ queryKey: keys.snapshots(id) });
+        qc.invalidateQueries({ queryKey: ["githubCommits", id] });
+        const active = useWorkspace.getState().active;
+        if (outcome.kind === "synced" && outcome.filesUpdated.length > 0) {
+          qc.invalidateQueries({ queryKey: keys.projectFiles(id) });
+          if (active && outcome.filesUpdated.includes(active) && !collabRef.current) {
+            api
+              .readProjectFile(id, active)
+              .then((fresh) => {
+                editor.current?.rebind(active, fresh);
+                setActiveText(fresh);
+              })
+              .catch(() => {});
+          }
+        }
+        const notice = formatSnapshotToast(snap.shortId, outcome);
+        if (notice.kind === "success") toast.success(notice.text);
+        else toast.info(notice.text);
+        if (outcome.kind === "conflict") setShareOpen(true);
+      } else {
+        toast.success(`Snapshot ${snap.shortId} saved (“${snap.message}”)`);
+      }
     } catch (e) {
       toast.error(errorMessage(e));
+    } finally {
+      setSyncingSnap(false);
     }
-  }, [saveAll, snapMsg, snapshotMut]);
+  }, [id, project, qc, saveAll, snapMsg, snapshotMut]);
 
   const openFindBar = useCallback((withReplace: boolean) => {
     setFindSeed(editor.current?.selectedText() ?? "");
@@ -804,13 +945,20 @@ export function Workspace() {
                 if (e.key === "Escape") setSnapOpen(false);
               }}
             >
-              <div className="mb-1.5 text-[12px] font-semibold">Create snapshot</div>
+              <div className="mb-1 text-[12px] font-semibold">
+                {project.githubOwner && project.githubRepo ? "Save & sync version" : "Create snapshot"}
+              </div>
+              {project.githubOwner && project.githubRepo && (
+                <p className="mb-2 text-[11px] text-muted">
+                  Saves locally and backs up to GitHub automatically.
+                </p>
+              )}
               <Input
                 autoFocus
                 value={snapMsg}
                 onChange={(e) => setSnapMsg(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && handleCreateSnapshot()}
-                placeholder="Label (e.g. Before revision)"
+                placeholder="What did you change? (e.g. Revised intro)"
               />
               <div className="mt-2.5 flex items-center justify-between gap-2">
                 <Link
@@ -826,11 +974,13 @@ export function Workspace() {
                   <Button
                     size="sm"
                     variant="primary"
-                    disabled={snapshotMut.isPending}
+                    disabled={snapshotMut.isPending || syncingSnap}
                     onClick={handleCreateSnapshot}
                   >
-                    {snapshotMut.isPending ? <Loader2 size={12} className="animate-spin" /> : null}
-                    Save
+                    {snapshotMut.isPending || syncingSnap ? (
+                      <Loader2 size={12} className="animate-spin" />
+                    ) : null}
+                    {project.githubOwner && project.githubRepo ? "Save & Sync" : "Save"}
                   </Button>
                 </div>
               </div>
@@ -1111,7 +1261,7 @@ export function Workspace() {
                 showAiHighlights={showAiHighlights}
                 activePath={ws.active}
                 completionData={completionData}
-                getCollabExtension={collabActive ? getCollabExtension : undefined}
+                getCollabExtension={getCollabExtension}
                 onChange={onChange}
                 onCursorLine={setCursorLine}
                 keys={keysForEditor}
@@ -1561,12 +1711,12 @@ export function Workspace() {
           qc.invalidateQueries({ queryKey: keys.projects });
           qc.invalidateQueries({ queryKey: keys.projectFiles(id) });
           qc.invalidateQueries({ queryKey: keys.snapshots(id) });
-          if (ws.active) {
+          qc.invalidateQueries({ queryKey: ["githubCommits", id] });
+          if (ws.active && !collabRef.current) {
             api
               .readProjectFile(id, ws.active)
               .then((text) => {
-                editor.current?.forget(ws.active!);
-                editor.current?.show(ws.active!, text);
+                editor.current?.rebind(ws.active!, text);
                 setActiveText(text);
               })
               .catch(() => {});

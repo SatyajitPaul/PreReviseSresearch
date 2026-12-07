@@ -324,12 +324,16 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(props, ref
     rebind(path, content) {
       const v = view.current;
       if (!v) return;
+      const prevHead = current.current === path ? v.state.selection.main.head : null;
       states.current.clear();
       current.current = null;
       if (path) {
         const bound = latest.current.getCollabExtension?.(path, content ?? "") ?? null;
+        const docText = bound ? bound.doc : (content ?? "");
+        const clampedHead = prevHead != null ? Math.min(prevHead, docText.length) : 0;
         const st = EditorState.create({
-          doc: bound ? bound.doc : (content ?? ""),
+          doc: docText,
+          selection: prevHead != null ? EditorSelection.cursor(clampedHead) : undefined,
           extensions: extensions(bound?.extension),
         });
         states.current.set(path, st);
