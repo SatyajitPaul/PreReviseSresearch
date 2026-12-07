@@ -856,7 +856,7 @@ pub fn base64_decode(s: &str) -> AppResult<Vec<u8>> {
     let mut out = Vec::with_capacity((cleaned.len() / 4) * 3);
     let num_chunks = cleaned.len() / 4;
 
-    for (chunk_idx, chunk) in cleaned.chunks_exact(4).enumerate() {
+    for (chunk_idx, chunk) in cleaned.as_chunks::<4>().0.iter().enumerate() {
         let is_last = chunk_idx + 1 == num_chunks;
         let v0 = decode_b64_byte(chunk[0])?;
         let v1 = decode_b64_byte(chunk[1])?;

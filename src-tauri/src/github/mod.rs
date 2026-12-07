@@ -1013,13 +1013,9 @@ fn is_ignored_rel_path(rel: &str) -> bool {
             return true;
         }
     }
-    if parts
+    parts
         .last()
         .is_some_and(|last| last.ends_with(".synctex.gz") || last.ends_with(".prr-tmp"))
-    {
-        return true;
-    }
-    false
 }
 
 /// Read all syncable files in a local project folder into a sorted map.
