@@ -49,6 +49,7 @@ function status(over: Partial<AssistantStatus> = {}): AssistantStatus {
     catalogVersion: "2026.12.09-1",
     policyVersion: "pi-policy-1",
     diskUsedBytes: 0,
+    platformSupported: true,
     ...over,
   };
 }
