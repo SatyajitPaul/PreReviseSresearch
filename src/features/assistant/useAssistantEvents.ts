@@ -3,7 +3,7 @@
 // is returned as local state together with a smoothed download speed for the ETA.
 import { useQueryClient } from "@tanstack/react-query";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { keys } from "@/lib/queries";
 import { ASSISTANT_EVENTS, type AssistantStatus, type JobProgress } from "@/lib/types";
 import { smoothSpeed, type SpeedSample } from "./speed";
@@ -15,7 +15,12 @@ export interface AssistantEventsState {
   bytesPerSec: number;
 }
 
-export function useAssistantEvents(): AssistantEventsState {
+export interface AssistantEvents extends AssistantEventsState {
+  /** Forget the last progress event (e.g. after removing data, so no stale "paused" banner). */
+  clearProgress: () => void;
+}
+
+export function useAssistantEvents(): AssistantEvents {
   const qc = useQueryClient();
   const [state, setState] = useState<AssistantEventsState>({ progress: null, bytesPerSec: 0 });
   const sample = useRef<SpeedSample | null>(null);
@@ -60,5 +65,10 @@ export function useAssistantEvents(): AssistantEventsState {
     };
   }, [qc]);
 
-  return state;
+  const clearProgress = useCallback(() => {
+    sample.current = null;
+    setState({ progress: null, bytesPerSec: 0 });
+  }, []);
+
+  return { ...state, clearProgress };
 }

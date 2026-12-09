@@ -71,6 +71,14 @@ const WIZARD_STEPS: { step: WizardStep; label: string }[] = [
   { step: "done", label: "Done" },
 ];
 
+interface WizardRun {
+  /** Opened by Enable from the Off state (Cancel may switch it back off). */
+  openedFromOff: boolean;
+  /** A re-run already called start_setup, replacing the previous setup. */
+  replacedSetup: boolean;
+}
+const NO_RUN: WizardRun = { openedFromOff: false, replacedSetup: false };
+
 const SAFE_MODE_TEXT: Record<SafeModeReason, string> = {
   deviceBelowMinimum:
     "This computer is below the minimum for local answers. Safe mode keeps search and exact quotes available, without generated answers.",
@@ -95,9 +103,11 @@ export function PaperIntelligenceSection() {
   const qc = useQueryClient();
   const statusQ = useAssistantStatus();
   const status = statusQ.data;
-  const { progress, bytesPerSec } = useAssistantEvents();
+  const { progress, bytesPerSec, clearProgress } = useAssistantEvents();
 
   const [local, setLocal] = useState<WizardLocal>(INITIAL_WIZARD);
+  /** How the current wizard run started; decides what Cancel may do (never disable a re-run). */
+  const [wizardRun, setWizardRun] = useState<WizardRun>(NO_RUN);
   /** Forces the model picker (choose a different/smaller model) even when one is installed. */
   const [forceModel, setForceModel] = useState(false);
   const [preferredModel, setPreferredModel] = useState<string | null>(null);
@@ -113,8 +123,12 @@ export function PaperIntelligenceSection() {
   const profileQ = useDeviceProfile(profileWanted);
   const profile = profileQ.data;
 
+  // Cheap platform check first (no hardware probe); the profile's deviceClass stays a
+  // secondary signal inside the wizard.
   const baseStep: WizardStep | null = status
-    ? wizardStepFor(status, local, profile?.deviceClass ?? null)
+    ? !status.platformSupported && !status.enabled
+      ? "unsupported"
+      : wizardStepFor(status, local, profile?.deviceClass ?? null)
     : null;
   const step: WizardStep | null =
     forceModel &&
@@ -195,7 +209,25 @@ export function PaperIntelligenceSection() {
   }, [step, local.open, gen, busy, status?.state, calibrate]);
 
   // ---- actions ------------------------------------------------------------
+  const closeWizard = () => {
+    setLocal(INITIAL_WIZARD);
+    setWizardRun(NO_RUN);
+    setForceModel(false);
+    setCalResult(null);
+    setCalError(null);
+  };
+
   const enable = () => {
+    clearProgress();
+    if (status?.setupComplete) {
+      // Setup is still on disk: just switch back on (hardware is re-checked by the backend).
+      void run("enable", async () => {
+        setStatus(await api.assistantEnable());
+        toast.success("Paper Intelligence is on");
+      });
+      return;
+    }
+    setWizardRun({ openedFromOff: true, replacedSetup: false });
     setLocal({ open: true, analyzed: false, ceilingSet: false, justFinished: false });
   };
 
@@ -203,25 +235,43 @@ export function PaperIntelligenceSection() {
     qc.invalidateQueries({ queryKey: keys.deviceProfile });
     qc.invalidateQueries({ queryKey: ["ceilingProposal"] });
     autoCalibrated.current = null;
+    clearProgress();
     setCalResult(null);
     setCalError(null);
     setForceModel(false);
+    setWizardRun({ openedFromOff: false, replacedSetup: false });
     setLocal({ open: true, analyzed: false, ceilingSet: false, justFinished: false });
   };
 
-  const cancelWizard = () =>
-    run("cancel", async () => {
-      setLocal(INITIAL_WIZARD);
-      setForceModel(false);
-      setCalResult(null);
-      if (status?.enabled && !status.setupComplete) setStatus(await api.assistantDisable());
-    });
+  const cancelWizard = () => {
+    if (wizardRun.openedFromOff) {
+      // First-time setup: undo the enable that start_setup did, back to Off.
+      void run("cancel", async () => {
+        const wasEnabled = !!status?.enabled;
+        closeWizard();
+        if (wasEnabled) setStatus(await api.assistantDisable());
+      });
+      return;
+    }
+    // Re-run setup / choose a smaller model: never disable. start_setup only runs when the
+    // user confirms the new ceiling; after that the old setup is gone, so say so.
+    if (
+      wizardRun.replacedSetup &&
+      !window.confirm(
+        "The new ceiling has already replaced your previous setup. If you cancel now, Paper Intelligence stays unfinished until you choose a model and calibrate it. Cancel anyway?",
+      )
+    ) {
+      return;
+    }
+    closeWizard();
+  };
 
   const startSetup = (proposal: CeilingProposal | undefined) =>
     run("setup", async () => {
       if (!proposal) throw new Error("The ceiling is still being calculated.");
       setStatus(await api.assistantStartSetup(proposal.ceiling));
       setLocal((l) => ({ ...l, ceilingSet: true }));
+      setWizardRun((r) => ({ ...r, replacedSetup: !r.openedFromOff }));
       // Always offer the model choice next, even when a model is already installed.
       setForceModel(true);
     });
@@ -258,8 +308,8 @@ export function PaperIntelligenceSection() {
   const disable = () =>
     run("disable", async () => {
       setStatus(await api.assistantDisable());
-      setLocal(INITIAL_WIZARD);
-      setForceModel(false);
+      closeWizard();
+      clearProgress();
       toast.info("Paper Intelligence is off. Downloaded files are kept.");
     });
 
@@ -267,13 +317,14 @@ export function PaperIntelligenceSection() {
     run("remove", async () => {
       setStatus(await api.assistantRemoveData(scope));
       setRemoveOpen(false);
-      setLocal(INITIAL_WIZARD);
-      setForceModel(false);
+      closeWizard();
+      clearProgress();
       autoCalibrated.current = null;
       toast.success(scope === "all" ? "Paper Intelligence data removed" : "Downloaded models removed");
     });
 
   const chooseSmallerModel = () => {
+    setWizardRun({ openedFromOff: false, replacedSetup: false });
     setLocal({ open: true, analyzed: true, ceilingSet: true, justFinished: false });
     setForceModel(true);
   };
@@ -369,7 +420,12 @@ export function PaperIntelligenceSection() {
     );
   } else {
     body = (
-      <WizardFrame step={step} onCancel={step === "done" ? undefined : cancelWizard} busy={!!busy}>
+      <WizardFrame
+        step={step}
+        onCancel={step === "done" || !local.open ? undefined : cancelWizard}
+        onDisable={!local.open && step !== "done" ? disable : undefined}
+        busy={!!busy}
+      >
         {step === "analyze" && (
           <AnalyzeStep
             profile={profile}
@@ -427,7 +483,9 @@ export function PaperIntelligenceSection() {
             tps={calResult?.calibration.tokensPerSecond ?? status.calibration?.tokensPerSecond ?? 0}
             onClose={() => {
               setLocal((l) => ({ ...l, justFinished: false, open: false }));
+              setWizardRun(NO_RUN);
               setForceModel(false);
+              clearProgress();
             }}
           />
         )}
@@ -535,11 +593,14 @@ function OffView({ onEnable }: { onEnable: () => void }) {
 function WizardFrame({
   step,
   onCancel,
+  onDisable,
   busy,
   children,
 }: {
   step: WizardStep;
   onCancel?: () => void;
+  /** Interrupted setup (e.g. after a restart or a cancelled re-run): offer Disable instead of Cancel. */
+  onDisable?: () => void;
   busy: boolean;
   children: ReactNode;
 }) {
@@ -570,7 +631,17 @@ function WizardFrame({
             <X size={12} /> Cancel
           </Button>
         )}
+        {onDisable && (
+          <Button size="sm" variant="ghost" onClick={onDisable} disabled={busy} title="Turn Paper Intelligence off">
+            <Power size={12} /> Disable
+          </Button>
+        )}
       </div>
+      {onDisable && (
+        <p className="mb-3 text-[12px] text-muted">
+          Setup isn't finished yet. Continue below to finish it, or disable Paper Intelligence.
+        </p>
+      )}
       {children}
     </div>
   );
@@ -725,8 +796,15 @@ function ModelStep({
 
   const gens = list.models.filter((m) => m.role === "generator");
   const anySupported = gens.some((m) => m.support.supported);
+  // A paused/failed banner only makes sense while partial data can exist and the target
+  // isn't installed yet (diskUsedBytes includes .part files).
   const interrupted =
-    progress && progress.kind === "download" && (progress.phase === "cancelled" || progress.phase === "error")
+    progress &&
+    progress.kind === "download" &&
+    (progress.phase === "cancelled" || progress.phase === "error") &&
+    !status.activeJob &&
+    (progress.phase === "error" || status.diskUsedBytes > 0) &&
+    !(progress.targetId && status.installedModelIds.includes(progress.targetId))
       ? progress
       : null;
   const resumeId = interrupted?.targetId ?? selected;
