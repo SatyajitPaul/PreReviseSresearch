@@ -2,12 +2,15 @@
 // safe mode (contract §3, §4, §5, §16.3). Free and local-only: no plan checks, no network code
 // here (downloads happen in Rust).
 import { useQueryClient } from "@tanstack/react-query";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import clsx from "clsx";
 import {
   AlertTriangle,
   BrainCircuit,
   CheckCircle2,
   Cpu,
+  ExternalLink,
+  KeyRound,
   Loader2,
   Pause,
   Play,
@@ -17,10 +20,11 @@ import {
   ShieldAlert,
   Trash2,
   X,
+  Zap,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "@/components/toast";
-import { Button, Dialog } from "@/components/ui";
+import { Button, Dialog, Input } from "@/components/ui";
 import { CeilingPicker, modeLabel } from "@/features/assistant/CeilingPicker";
 import { CloudAnswersComingSoonRow } from "@/features/assistant/CloudComingSoon";
 import { initialModelId, ModelPicker } from "@/features/assistant/ModelPicker";
@@ -45,6 +49,7 @@ import {
   useAssistantStatus,
   useCeilingProposals,
   useDeviceProfile,
+  useHfAuthStatus,
 } from "@/lib/queries";
 import type {
   AssistantStatus,
@@ -53,6 +58,7 @@ import type {
   CeilingProposal,
   DeviceProfile,
   GpuKind,
+  HfAuthStatus,
   JobProgress,
   ModelList,
   SafeModeReason,
@@ -102,6 +108,8 @@ export function PaperIntelligenceSection() {
   const qc = useQueryClient();
   const statusQ = useAssistantStatus();
   const status = statusQ.data;
+  const hfAuthQ = useHfAuthStatus();
+  const hfAuth = hfAuthQ.data;
   const { progress, bytesPerSec, clearProgress } = useAssistantEvents();
 
   const [local, setLocal] = useState<WizardLocal>(INITIAL_WIZARD);
@@ -292,6 +300,35 @@ export function PaperIntelligenceSection() {
       await api.assistantCancelJob(jobId);
     });
 
+  const saveHfToken = async (token: string, restartActive?: { jobId: string; modelId: string | null }) => {
+    const updated = await api.assistantSetHfToken(token);
+    qc.setQueryData(keys.hfAuthStatus, updated);
+    toast.success(
+      updated.username
+        ? `Connected Hugging Face (${updated.username})`
+        : "Hugging Face token saved",
+    );
+    if (restartActive) {
+      const targetId = restartActive.modelId ?? downloadTarget.current ?? status?.generatorModelId ?? null;
+      await api.assistantCancelJob(restartActive.jobId);
+      // Wait briefly for the cancelled job to flush its completed chunks before resuming.
+      for (let i = 0; i < 20; i++) {
+        await new Promise((r) => setTimeout(r, 150));
+        const st = await api.assistantGetStatus().catch(() => null);
+        if (st && !st.activeJob) break;
+      }
+      if (targetId) {
+        await download(targetId);
+      }
+    }
+  };
+
+  const clearHfToken = async () => {
+    const updated = await api.assistantClearHfToken();
+    qc.setQueryData(keys.hfAuthStatus, updated);
+    toast.info("Saved Hugging Face token removed");
+  };
+
   const setCeiling = (proposal: CeilingProposal) =>
     run("ceiling", async () => {
       const s = await api.assistantSetCeiling(proposal.ceiling);
@@ -364,12 +401,15 @@ export function PaperIntelligenceSection() {
         modelName={modelsQ.data?.models.find((m) => m.id === status.generatorModelId)?.name}
         proposals={proposals}
         proposalsError={proposalsError}
+        hfAuth={hfAuth}
         busy={busy}
         onSetCeiling={setCeiling}
         onReset={resetSafe}
         onRerun={rerunSetup}
         onDisable={disable}
         onRemove={() => setRemoveOpen(true)}
+        onSaveHfToken={(t) => saveHfToken(t)}
+        onClearHfToken={clearHfToken}
       />
     );
   } else if (step === "safeMode") {
@@ -451,16 +491,25 @@ export function PaperIntelligenceSection() {
             error={modelsQ.error ? errorMessage(modelsQ.error) : null}
             preferred={preferredModel ?? status.generatorModelId}
             progress={progress}
+            hfAuth={hfAuth}
             busy={busy === "download"}
             onDownload={download}
+            onSaveHfToken={(t) => saveHfToken(t)}
+            onClearHfToken={clearHfToken}
           />
         )}
         {step === "download" && (
           <DownloadStep
             progress={progress?.kind === "download" ? progress : status.activeJob}
             bytesPerSec={bytesPerSec}
+            hfAuth={hfAuth}
+            resumeModelId={downloadTarget.current ?? status.generatorModelId}
             busy={busy === "pause"}
             onPause={pause}
+            onSaveAndResume={(token, jobId, modelId) =>
+              saveHfToken(token, { jobId, modelId })
+            }
+            onClearHfToken={clearHfToken}
           />
         )}
         {step === "calibrate" && (
@@ -769,8 +818,11 @@ function ModelStep({
   error,
   preferred,
   progress,
+  hfAuth,
   busy,
   onDownload,
+  onSaveHfToken,
+  onClearHfToken,
 }: {
   status: AssistantStatus;
   list: ModelList | undefined;
@@ -778,8 +830,11 @@ function ModelStep({
   error: string | null;
   preferred: string | null;
   progress: JobProgress | null;
+  hfAuth: HfAuthStatus | undefined;
   busy: boolean;
   onDownload: (id: string) => void;
+  onSaveHfToken: (token: string) => Promise<void>;
+  onClearHfToken: () => Promise<void>;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
   // Follow the preferred model when it changes; otherwise keep the user's pick across list
@@ -869,23 +924,64 @@ function ModelStep({
         onDownload={onDownload}
         busy={busy}
       />
+
+      <HfTokenBar
+        hfAuth={hfAuth}
+        autoExpand={
+          !!interrupted?.error &&
+          (interrupted.error.toLowerCase().includes("429") ||
+            interrupted.error.toLowerCase().includes("rate-limit") ||
+            interrupted.error.toLowerCase().includes("token"))
+        }
+        onSave={onSaveHfToken}
+        onClear={onClearHfToken}
+      />
     </div>
   );
 }
 
+const SLOW_SPEED_THRESHOLD_BPS = 2_000_000; // < 2 MB/s
+
 function DownloadStep({
   progress,
   bytesPerSec,
+  hfAuth,
+  resumeModelId,
   busy,
   onPause,
+  onSaveAndResume,
+  onClearHfToken,
 }: {
   progress: JobProgress | null;
   bytesPerSec: number;
+  hfAuth: HfAuthStatus | undefined;
+  resumeModelId: string | null;
   busy: boolean;
   onPause: (jobId: string | undefined) => void;
+  onSaveAndResume: (token: string, jobId: string, modelId: string | null) => Promise<void>;
+  onClearHfToken: () => Promise<void>;
 }) {
   const pct = progress ? progressPercent(progress) : 0;
   const eta = progress ? formatEta(progress.doneBytes, progress.totalBytes, bytesPerSec) : null;
+  const [slowDetected, setSlowDetected] = useState(false);
+  const slowSinceRef = useRef<number | null>(null);
+
+  // Detect sustained slow unauthenticated downloads (< 2 MB/s for 5+ seconds) so we can
+  // proactively offer the user's own Hugging Face token to bypass anonymous throttling.
+  useEffect(() => {
+    if (hfAuth?.connected || !(bytesPerSec > 0)) {
+      slowSinceRef.current = null;
+      return;
+    }
+    if (bytesPerSec < SLOW_SPEED_THRESHOLD_BPS) {
+      const now = Date.now();
+      if (slowSinceRef.current == null) slowSinceRef.current = now;
+      else if (now - slowSinceRef.current >= 5000) setSlowDetected(true);
+    } else {
+      slowSinceRef.current = null;
+    }
+  }, [bytesPerSec, hfAuth?.connected]);
+
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2 text-[12px]">
@@ -913,14 +1009,191 @@ function DownloadStep({
         </span>
         <span aria-live="polite">{eta ? `${eta} left` : ""}</span>
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" onClick={() => onPause(progress?.jobId)} disabled={busy || !progress}>
           {busy ? <Loader2 size={13} className="animate-spin" /> : <Pause size={13} />}
           Pause
         </Button>
         <span className="text-[11px] text-muted">
-          Files are verified after download. Pausing keeps what's downloaded so far.
+          Multi-stream parallel download · verified with SHA-256 · safe to pause &amp; resume.
         </span>
+      </div>
+      <HfTokenBar
+        hfAuth={hfAuth}
+        slowHint={slowDetected && !hfAuth?.connected}
+        autoExpand={slowDetected && !hfAuth?.connected}
+        submitLabel={progress?.jobId ? "Save & resume faster" : "Save token"}
+        onSave={async (token) => {
+          if (progress?.jobId) {
+            await onSaveAndResume(token, progress.jobId, resumeModelId ?? progress.targetId);
+          }
+        }}
+        onClear={onClearHfToken}
+      />
+    </div>
+  );
+}
+
+function HfTokenBar({
+  hfAuth,
+  slowHint = false,
+  autoExpand = false,
+  submitLabel = "Save token",
+  onSave,
+  onClear,
+}: {
+  hfAuth: HfAuthStatus | undefined;
+  slowHint?: boolean;
+  autoExpand?: boolean;
+  submitLabel?: string;
+  onSave: (token: string) => Promise<void>;
+  onClear: () => Promise<void>;
+}) {
+  const [expanded, setExpanded] = useState(autoExpand);
+  const [token, setToken] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (autoExpand) setExpanded(true);
+  }, [autoExpand]);
+
+  const handleSave = async () => {
+    if (!token.trim()) return;
+    setSaving(true);
+    try {
+      await onSave(token);
+      setToken("");
+      setExpanded(false);
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleClear = async () => {
+    setSaving(true);
+    try {
+      await onClear();
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (hfAuth?.connected && !expanded) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line/70 bg-panel/60 px-2.5 py-1.5 text-[11.5px] text-muted">
+        <span className="inline-flex items-center gap-1.5">
+          <Zap size={12} className="text-ok" />
+          {hfAuth.source === "saved" ? (
+            <>
+              Hugging Face connected
+              {hfAuth.username ? ` (${hfAuth.username})` : ""} · faster authenticated downloads
+            </>
+          ) : (
+            <>Using your system Hugging Face login · faster authenticated downloads</>
+          )}
+        </span>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            className="text-accent hover:underline"
+            onClick={() => setExpanded(true)}
+          >
+            Change
+          </button>
+          {hfAuth.source === "saved" && (
+            <button
+              type="button"
+              className="text-muted hover:text-danger"
+              disabled={saving}
+              onClick={() => void handleClear()}
+            >
+              Remove
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (!expanded) {
+    return (
+      <div className="flex items-center justify-between gap-2 text-[11.5px] text-muted">
+        <button
+          type="button"
+          className="inline-flex items-center gap-1 text-accent hover:underline"
+          onClick={() => setExpanded(true)}
+        >
+          <KeyRound size={12} /> Speed up downloads with your own Hugging Face token (optional)
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={clsx(
+        "space-y-2 rounded-md border p-2.5 text-[12px]",
+        slowHint ? "border-warn/40 bg-warn/5" : "border-line bg-panel/70",
+      )}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="space-y-0.5">
+          <div className="flex items-center gap-1.5 font-medium text-ink">
+            <KeyRound size={13} className={slowHint ? "text-warn" : "text-accent"} />
+            {slowHint
+              ? "Download running slowly? Authenticate with your own Hugging Face token"
+              : "Hugging Face Read token (optional)"}
+          </div>
+          <p className="text-[11px] text-muted">
+            Hugging Face throttles anonymous downloads. Paste your own free Read token — stored
+            privately on this computer only (or log in via <code className="font-mono">HF_TOKEN</code> /{" "}
+            <code className="font-mono">huggingface-cli login</code>).
+          </p>
+        </div>
+        <button
+          type="button"
+          className="rounded p-0.5 text-muted hover:text-ink"
+          onClick={() => setExpanded(false)}
+          aria-label="Close token input"
+        >
+          <X size={13} />
+        </button>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Input
+          type="password"
+          value={token}
+          onChange={(e) => setToken(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              void handleSave();
+            }
+          }}
+          placeholder="hf_…"
+          className="h-7 min-w-[200px] flex-1 font-mono text-[12px]"
+          disabled={saving}
+        />
+        <Button
+          size="sm"
+          variant="primary"
+          disabled={saving || !token.trim()}
+          onClick={() => void handleSave()}
+        >
+          {saving && <Loader2 size={12} className="animate-spin" />}
+          {submitLabel}
+        </Button>
+        <button
+          type="button"
+          className="inline-flex items-center gap-1 text-[11px] text-accent hover:underline"
+          onClick={() => void openUrl("https://huggingface.co/settings/tokens")}
+        >
+          Get free token <ExternalLink size={11} />
+        </button>
       </div>
     </div>
   );
@@ -1017,23 +1290,29 @@ function ReadyView({
   modelName,
   proposals,
   proposalsError,
+  hfAuth,
   busy,
   onSetCeiling,
   onReset,
   onRerun,
   onDisable,
   onRemove,
+  onSaveHfToken,
+  onClearHfToken,
 }: {
   status: AssistantStatus;
   modelName: string | undefined;
   proposals: Partial<Record<CeilingMode, CeilingProposal>>;
   proposalsError: unknown;
+  hfAuth: HfAuthStatus | undefined;
   busy: string | null;
   onSetCeiling: (p: CeilingProposal) => void;
   onReset: () => void;
   onRerun: () => void;
   onDisable: () => void;
   onRemove: () => void;
+  onSaveHfToken: (token: string) => Promise<void>;
+  onClearHfToken: () => Promise<void>;
 }) {
   const cal = status.calibration;
   return (
@@ -1103,6 +1382,8 @@ function ReadyView({
           )}
         </Button>
       </div>
+
+      <HfTokenBar hfAuth={hfAuth} onSave={onSaveHfToken} onClear={onClearHfToken} />
 
       <CloudAnswersComingSoonRow />
     </div>

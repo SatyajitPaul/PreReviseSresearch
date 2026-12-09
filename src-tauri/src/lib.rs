@@ -207,6 +207,9 @@ pub fn run() {
             assistant_commands::assistant_disable,
             assistant_commands::assistant_remove_data,
             assistant_commands::assistant_enable,
+            assistant_commands::assistant_hf_auth_status,
+            assistant_commands::assistant_set_hf_token,
+            assistant_commands::assistant_clear_hf_token,
         ])
         .build(tauri::generate_context!())
         .expect("error while building PreReviseResearch");

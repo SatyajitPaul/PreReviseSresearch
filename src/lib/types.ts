@@ -897,6 +897,14 @@ export interface AssistantStatus {
 
 export type RemoveScope = "models" | "index" | "all";
 
+export type HfAuthSource = "saved" | "system" | "none";
+
+export interface HfAuthStatus {
+  connected: boolean;
+  source: HfAuthSource;
+  username: string | null;
+}
+
 export const ASSISTANT_EVENTS = {
   progress: "assistant://progress",
   state: "assistant://state",

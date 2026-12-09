@@ -742,6 +742,18 @@ fn install_runtime(r: &CatalogRuntime, archive: &Path) -> AppResult<()> {
     Ok(())
 }
 
+pub fn hf_auth_status() -> HfAuthStatus {
+    hf_auth::status()
+}
+
+pub async fn set_hf_token(token: String) -> AppResult<HfAuthStatus> {
+    hf_auth::set_token(&token).await
+}
+
+pub fn clear_hf_token() -> AppResult<HfAuthStatus> {
+    hf_auth::clear_token()
+}
+
 /// Whether a download error is a transient network drop worth automatically resuming.
 pub(crate) fn is_transient_download_error(msg: &str) -> bool {
     let lower = msg.to_ascii_lowercase();
@@ -750,6 +762,8 @@ pub(crate) fn is_transient_download_error(msg: &str) -> bool {
         || lower.contains("not enough free disk")
         || lower.contains("https://")
         || lower.contains("larger than expected")
+        || lower.contains("rejected your token")
+        || lower.contains("rate-limited")
     {
         return false;
     }
@@ -788,9 +802,24 @@ async fn run_download(
                 emit_progress(app, &p);
             }
         };
+        let hf_token = if hf_auth::is_hf_hub_url(&part.url) {
+            hf_auth::resolve_token()
+        } else {
+            None
+        };
         let mut attempt = 0u32;
         loop {
-            match download::download_file(&part.url, &part.dest, part.size, &part.sha256, cancel, &on_progress).await {
+            match download::download_file_with_auth(
+                &part.url,
+                &part.dest,
+                part.size,
+                &part.sha256,
+                hf_token.as_deref(),
+                cancel,
+                &on_progress,
+            )
+            .await
+            {
                 Ok(()) => break,
                 Err(e) => {
                     let msg = e.to_string();

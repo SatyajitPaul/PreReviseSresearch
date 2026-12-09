@@ -517,6 +517,25 @@ pub enum RemoveScope {
     All,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum HfAuthSource {
+    /// Token saved by the user inside PreReviseResearch settings.
+    Saved,
+    /// Existing user token detected from HF_TOKEN / ~/.cache/huggingface/token.
+    System,
+    /// No Hugging Face token configured (unauthenticated downloads).
+    None,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HfAuthStatus {
+    pub connected: bool,
+    pub source: HfAuthSource,
+    pub username: Option<String>,
+}
+
 // ---------------------------------------------------------------------------
 // Pro-readiness seams (§2.1). Defined now; used from Phase 2.
 // ---------------------------------------------------------------------------

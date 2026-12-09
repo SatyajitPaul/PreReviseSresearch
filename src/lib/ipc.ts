@@ -74,6 +74,7 @@ import type {
   CeilingProposal,
   CalibrationResult,
   DeviceProfile,
+  HfAuthStatus,
   ModelList,
   RemoveScope,
 } from "./types";
@@ -486,6 +487,9 @@ export const api = {
   assistantEnable: () => invoke<AssistantStatus>("assistant_enable"),
   assistantRemoveData: (scope: RemoveScope) =>
     invoke<AssistantStatus>("assistant_remove_data", { scope }),
+  assistantHfAuthStatus: () => invoke<HfAuthStatus>("assistant_hf_auth_status"),
+  assistantSetHfToken: (token: string) => invoke<HfAuthStatus>("assistant_set_hf_token", { token }),
+  assistantClearHfToken: () => invoke<HfAuthStatus>("assistant_clear_hf_token"),
 };
 
 export function errorMessage(e: unknown): string {

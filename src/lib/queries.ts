@@ -62,6 +62,7 @@ export const keys = {
   assistantModels: ["assistantModels"] as const,
   deviceProfile: ["deviceProfile"] as const,
   ceilingProposal: (mode: CeilingMode) => ["ceilingProposal", mode] as const,
+  hfAuthStatus: ["hfAuthStatus"] as const,
 };
 
 export const useLibrary = () => useQuery({ queryKey: keys.library, queryFn: api.currentLibrary });
@@ -70,6 +71,8 @@ export const useAssistantStatus = () =>
   useQuery({ queryKey: keys.assistantStatus, queryFn: api.assistantGetStatus });
 export const useAssistantModels = (enabled: boolean) =>
   useQuery({ queryKey: keys.assistantModels, queryFn: api.assistantListModels, enabled });
+export const useHfAuthStatus = () =>
+  useQuery({ queryKey: keys.hfAuthStatus, queryFn: api.assistantHfAuthStatus });
 /** Hardware probe: only run once the user opts in; cached for the app session. */
 export const useDeviceProfile = (enabled: boolean) =>
   useQuery({

@@ -79,3 +79,18 @@ pub async fn assistant_enable(app: AppHandle) -> AppResult<AssistantStatus> {
 pub async fn assistant_remove_data(app: AppHandle, scope: RemoveScope) -> AppResult<AssistantStatus> {
     service::remove_data(&app, scope).await
 }
+
+#[tauri::command]
+pub async fn assistant_hf_auth_status() -> AppResult<HfAuthStatus> {
+    Ok(service::hf_auth_status())
+}
+
+#[tauri::command]
+pub async fn assistant_set_hf_token(token: String) -> AppResult<HfAuthStatus> {
+    service::set_hf_token(token).await
+}
+
+#[tauri::command]
+pub async fn assistant_clear_hf_token() -> AppResult<HfAuthStatus> {
+    service::clear_hf_token()
+}

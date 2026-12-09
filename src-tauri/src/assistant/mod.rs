@@ -16,6 +16,7 @@ pub mod catalog;
 pub mod ceiling;
 pub mod device;
 pub mod download;
+pub mod hf_auth;
 pub mod paths;
 pub mod quality;
 pub mod runtime;

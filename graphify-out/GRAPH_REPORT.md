@@ -1,30 +1,30 @@
 # Graph Report - PreReviseSresearch  (2026-12-09)
 
 ## Corpus Check
-- 224 files · ~259,988 words
+- 225 files · ~263,788 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 7 file(s) not represented in the graph (top: (none) 5, .toml 1, .css 1)
 
 ## Summary
-- 3612 nodes · 9854 edges · 147 communities (136 shown, 11 thin omitted)
-- Extraction: 98% EXTRACTED · 2% INFERRED · 0% AMBIGUOUS · INFERRED: 202 edges (avg confidence: 0.75)
+- 3664 nodes · 9995 edges · 136 communities (128 shown, 8 thin omitted)
+- Extraction: 98% EXTRACTED · 2% INFERRED · 0% AMBIGUOUS · INFERRED: 215 edges (avg confidence: 0.73)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `83d76f14`
+- Built from commit: `cd95cc70`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
 - commands.rs
 - .ingest
-- NotesTab.tsx
+- items.rs
 - annotations/mod.rs
 - logparse.rs
 - ItemDetail.tsx
 - annotations/tests.rs
 - version.test.ts
-- tracker/tests.rs
+- snapshot
 - bibparse.rs
 - bundle
 - release-config.test.ts
@@ -34,16 +34,16 @@
 - SettingsPage.tsx
 - steps
 - package.json
-- dependencies
+- updater.ts
 - cat
 - tracker/mod.rs
 - snapshots.rs
 - AppResult
 - split.rs
 - latexdiff.rs
-- RelatedPapersTab.tsx
+- RightSidebar.tsx
 - pdf_embed.rs
-- webrtcProvider.ts
+- CollabSession
 - fetch-tectonic.mjs
 - ReaderPage.tsx
 - compilerOptions
@@ -51,7 +51,7 @@
 - Editor.tsx
 - migrations.rs
 - ai_detector/mod.rs
-- RightSidebar.tsx
+- WebRtcYjsProvider
 - PreReviseResearch
 - figures.rs
 - github/mod.rs
@@ -70,7 +70,7 @@
 - git_remote.rs
 - release.yml
 - steps
-- relations.rs
+- setup.ts
 - github_commands.rs
 - jobs
 - create-release
@@ -91,8 +91,8 @@
 - findReplace.ts
 - assistant/mod.rs
 - Workspace.tsx
-- historyTypes.ts
-- CommandPalette.tsx
+- webrtcProvider.ts
+- commandPaletteLogic.ts
 - styleAudit.ts
 - annotation_commands.rs
 - merge.rs
@@ -102,12 +102,12 @@
 - AppError
 - api_headers
 - Button
-- AppHandle
+- download_file_inner
 - synctex.rs
-- KnowledgeGraphPage.tsx
+- hf_auth.rs
 - assistant_commands.rs
-- MathParser
-- start_download
+- render_response_letter
+- CloudComingSoon.tsx
 - tex_cache.rs
 - sync_project_files
 - device.rs
@@ -115,7 +115,7 @@
 - set-version.mjs
 - M10 Contract — Paper Intelligence (opt-in local assistant for papers and drafts)
 - super
-- notifications.ts
+- App.tsx
 - runtime.rs
 - compile.rs
 - tracker/ui.tsx
@@ -124,9 +124,7 @@
 - load_auth
 - types.rs
 - support
-- AssistantRuntime
 - stub_server
-- parse_log
 - PageView.tsx
 - diff.test.ts
 - geometry.test.ts
@@ -136,40 +134,31 @@
 - write_tar_gz
 - usePdfDocument.ts
 - AssistantState
-- completions.ts
 - LeftSidebar.tsx
 - AssistantStatus
 - Item
 - path
 - propose
 - assert_ceiling
-- CeilingMode
+- GpuKind
 - RemoveScope
 - find.ts
-- Library
-- Contract: M4, built-in PDF reader with highlights and notes
 - selection.ts
 - ids
 - 16.2 Commands (all `async`; never hold the library mutex; none needs a library open)
 - AskScope
-- Capability
 - M9 Contract — v0.1.6 Research Hub, Offline Hybrid AI Detector, Relations & Smart Editor
 - Contract: M7, submission and revision tracker
-- GpuKind
-- FileTree.tsx
-- SafeModeReason
-- derive_state
-- propose_ceiling
 
 ## God Nodes (most connected - your core abstractions)
-1. `AppResult` - 408 edges
+1. `AppResult` - 421 edges
 2. `AppState` - 127 edges
-3. `errorMessage()` - 113 edges
-4. `Button` - 99 edges
+3. `errorMessage()` - 114 edges
+4. `Button` - 100 edges
 5. `react` - 64 edges
 6. `lucide-react` - 61 edges
 7. `Workspace()` - 51 edges
-8. `Input` - 47 edges
+8. `Input` - 49 edges
 9. `clsx` - 46 edges
 10. `AppError` - 42 edges
 
@@ -188,43 +177,43 @@
 ## Import Cycles
 - None detected.
 
-## Communities (147 total, 11 thin omitted)
+## Communities (136 total, 8 thin omitted)
 
 ### Community 0 - "commands.rs"
 Cohesion: 0.10
-Nodes (35): add_by_identifier(), add_tag_to_items(), add_to_collection(), AddResult, attach_pdf(), bibtex_for_items(), check_library(), close_library() (+27 more)
+Nodes (34): add_by_identifier(), add_tag_to_items(), add_to_collection(), AddResult, attach_pdf(), bibtex_for_items(), check_library(), close_library() (+26 more)
 
 ### Community 1 - ".ingest"
-Cohesion: 0.06
-Nodes (26): bibtex_import_with_pdf_and_dedupe(), csl_json_import(), csl_to_incoming(), ImportSummary, Incoming, Library, line_value(), read_zotero() (+18 more)
+Cohesion: 0.10
+Nodes (15): bibtex_import_with_pdf_and_dedupe(), csl_json_import(), csl_to_incoming(), ImportSummary, Incoming, Library, line_value(), read_zotero() (+7 more)
 
-### Community 2 - "NotesTab.tsx"
-Cohesion: 0.22
-Nodes (15): ChecklistTab(), addCustom(), seedStandard(), STANDARD_SUBMISSION_CHECKS, NOTE_TEMPLATES, NotesTab(), addTodo(), StatCard() (+7 more)
+### Community 2 - "items.rs"
+Cohesion: 0.13
+Nodes (11): Author, create_get_list_and_search(), duplicate_detection(), Item, ITEM_COLS, ItemFilter, ItemInput, Library (+3 more)
 
 ### Community 3 - "annotations/mod.rs"
 Cohesion: 0.13
 Nodes (27): ANN_COLS, Annotation, AnnotationInput, annotations_cascade_with_item(), check_color(), COLORS, create_normalises_and_orders(), fts_count() (+19 more)
 
 ### Community 4 - "logparse.rs"
-Cohesion: 0.22
-Nodes (18): AT_LINES, CMD_TOKEN_RE, collect_tex_files(), ENV_MISMATCH_RE, find_symbol_in_tex(), LINE_NO, locate_missing_positions(), locates_missing_file_and_line_in_project_sources() (+10 more)
+Cohesion: 0.14
+Nodes (30): AT_LINES, CMD_TOKEN_RE, collect_tex_files(), current_file(), enrich(), enrich_all(), ENV_MISMATCH_RE, find_symbol_in_tex() (+22 more)
 
 ### Community 5 - "ItemDetail.tsx"
 Cohesion: 0.07
-Nodes (68): @tauri-apps/api, Select(), Textarea, AddDialog(), addIdentifiers(), addManual(), pickPdfs(), QuickFill() (+60 more)
+Nodes (69): @tauri-apps/api, @tauri-apps/plugin-dialog, Kind, Toast, toast, AddDialog(), addIdentifiers(), addManual() (+61 more)
 
 ### Community 6 - "annotations/tests.rs"
-Cohesion: 0.13
-Nodes (45): annotation_and_note_text_is_searchable(), annotation_serializes_camel_case(), count(), create_and_list_round_trip_all_fields(), create_for_unknown_item_is_not_found(), create_rejects_page_zero_and_negative(), create_rejects_unknown_color(), create_rejects_unknown_kind() (+37 more)
+Cohesion: 0.08
+Nodes (54): annotation_and_note_text_is_searchable(), annotation_serializes_camel_case(), count(), create_and_list_round_trip_all_fields(), create_for_unknown_item_is_not_found(), create_rejects_page_zero_and_negative(), create_rejects_unknown_color(), create_rejects_unknown_kind() (+46 more)
 
 ### Community 7 - "version.test.ts"
 Cohesion: 0.20
 Nodes (13): Backend-dev: Rust, Tauri config, scripts, CI, Contract: M8, app icon, auto-updater, release CI (macOS and Windows), Decisions (from the user), Test-engineer: phase 1 tests, Updater key, applyVersion(), computeVersion(), findTopLevelStringValue() (+5 more)
 
-### Community 8 - "tracker/tests.rs"
-Cohesion: 0.07
-Nodes (24): concurrent_snapshots_all_succeed(), snapshot(), diff_against_working_files_includes_untracked_and_skips_build(), diff_between_two_snapshots(), find(), letter_comment_block_shape(), letter_escapes_reviewer_and_text_but_not_response(), letter_groups_reviewers_in_first_appearance_order() (+16 more)
+### Community 8 - "snapshot"
+Cohesion: 0.23
+Nodes (15): concurrent_snapshots_all_succeed(), snapshot(), diff_against_working_files_includes_untracked_and_skips_build(), diff_between_two_snapshots(), find(), list_snapshots_caps_at_200(), list_snapshots_without_repo_is_empty(), restore_on_clean_tree_makes_no_backup() (+7 more)
 
 ### Community 9 - "bibparse.rs"
 Cohesion: 0.06
@@ -240,31 +229,31 @@ Nodes (8): blockUnder(), indentOf(), listValue(), p(), readJson(), readText(), r
 
 ### Community 12 - "queries.ts"
 Cohesion: 0.07
-Nodes (55): Kbd(), flushPendingResponses(), pendingFlushes, BrainstormTab(), submitAdd(), brainstormToLatexOutline(), SECTIONS, STATUS_STYLE (+47 more)
+Nodes (50): LiveCollabBarProps, Props, BrainstormTab(), submitAdd(), brainstormToLatexOutline(), SECTIONS, STATUS_STYLE, ChecklistTab() (+42 more)
 
 ### Community 13 - "types.ts"
-Cohesion: 0.05
-Nodes (64): AbstainReason, AddResult, AiNgramHit, AiSignalBreakdown, ANNOTATION_COLORS, AskScope, AssistantState, Author (+56 more)
+Cohesion: 0.04
+Nodes (72): Tauri commands (register in `src-tauri/src/lib.rs`), formatBytes(), formatDuration(), OfflineTexSection(), Props, CompileStatus, WorkspaceState, formatKb() (+64 more)
 
 ### Community 14 - "setup"
-Cohesion: 0.11
-Nodes (38): add_comments_accepts_an_empty_draft_and_letter_still_renders(), add_comments_appends_after_max_even_after_reorder_and_delete(), add_comments_appends_in_order_with_defaults(), cards_count_open_comments_of_latest_round_only(), cards_empty_library(), cards_follow_latest_round_after_deleting_it(), d(), delete_comment_removes_only_that_comment() (+30 more)
+Cohesion: 0.07
+Nodes (46): add_comments_accepts_an_empty_draft_and_letter_still_renders(), add_comments_appends_after_max_even_after_reorder_and_delete(), add_comments_appends_in_order_with_defaults(), cards_count_open_comments_of_latest_round_only(), cards_empty_library(), cards_follow_latest_round_after_deleting_it(), d(), date() (+38 more)
 
 ### Community 15 - "SettingsPage.tsx"
-Cohesion: 0.05
-Nodes (72): @tauri-apps/plugin-process@^2.4.0, @tanstack/react-query, @tauri-apps/plugin-process, @tauri-apps/plugin-updater, App(), KnowledgeGraphPage, Lazy(), ProjectsPage (+64 more)
+Cohesion: 0.14
+Nodes (24): LiveCollabBar(), peerInitials(), peerTooltip(), AboutUpdates(), Check(), GitHubAccountSection(), PaperIntelligenceSection, Section() (+16 more)
 
 ### Community 16 - "steps"
 Cohesion: 0.07
 Nodes (30): name, runs-on, steps, concurrency, cancel-in-progress, group, name, runs-on (+22 more)
 
 ### Community 17 - "package.json"
-Cohesion: 0.08
-Nodes (31): description, devDependencies, tailwindcss@^4.0.0, @tailwindcss/vite@^4.0.0, @tauri-apps/cli@^2, @types/node@^20.11.0, @types/react@^19.1.8, @types/react-dom@^19.1.6 (+23 more)
+Cohesion: 0.04
+Nodes (59): dependencies, clsx@^2.1.1, @codemirror/commands@^6.11.2, @codemirror/legacy-modes@^6.5.5, @codemirror/lint@^6.9.8, @codemirror/search@^6.7.3, @lezer/highlight@^1.2.5, lucide-react@^0.460.0 (+51 more)
 
-### Community 18 - "dependencies"
-Cohesion: 0.07
-Nodes (29): dependencies, clsx@^2.1.1, @codemirror/commands@^6.11.2, @codemirror/legacy-modes@^6.5.5, @codemirror/lint@^6.9.8, @codemirror/search@^6.7.3, @lezer/highlight@^1.2.5, lucide-react@^0.460.0 (+21 more)
+### Community 18 - "updater.ts"
+Cohesion: 0.13
+Nodes (20): @tauri-apps/plugin-updater@^2.14.1, @tauri-apps/plugin-updater, UpdateBanner(), onInstall(), onCheck(), checkForUpdate(), clearDismissed(), dismissUpdate() (+12 more)
 
 ### Community 19 - "cat"
 Cohesion: 0.10
@@ -290,25 +279,25 @@ Nodes (21): COMMENTS_LABEL_RE, d(), EDITOR_RE, finish(), Header, header(), Edito
 Cohesion: 0.06
 Nodes (58): ARG_PROTECTED_CMDS, build_revision_diff_pdf(), ChangeKind, Add, Del, coalesce_prose_hunks(), diff_latex_body(), diff_paragraph_hunk() (+50 more)
 
-### Community 25 - "RelatedPapersTab.tsx"
-Cohesion: 0.14
-Nodes (25): DEFAULT_MATRIX_COLUMNS, defaultLitMatrix(), exportMatrixToCsv(), exportMatrixToLatex(), LitMatrixState, loadLitMatrix(), MatrixColumn, saveLitMatrix() (+17 more)
+### Community 25 - "RightSidebar.tsx"
+Cohesion: 0.06
+Nodes (59): Frontend-dev: icon and update UI, zustand, Select(), Textarea, writeText(), ItemForm(), AnnotationCard, AnnotationList() (+51 more)
 
 ### Community 26 - "pdf_embed.rs"
 Cohesion: 0.06
 Nodes (56): apply_decode_parms(), build_annotation_dict(), build_incremental_suffix(), build_pdf15_objstm_xref_stream(), build_two_page_classic_pdf(), ByteFmtSink, color_to_rgb(), decode_stream_filter() (+48 more)
 
-### Community 27 - "webrtcProvider.ts"
-Cohesion: 0.06
-Nodes (37): y-protocols@^1.0.7, yjs@^13.6.33, y-protocols, yjs, AwarenessUserState, cleanLogin(), CollabSession, CollabSessionOptions (+29 more)
+### Community 27 - "CollabSession"
+Cohesion: 0.08
+Nodes (20): @codemirror/state@^6.7.6, y-codemirror.next@^0.3.6, y-protocols@^1.0.7, yjs@^13.6.33, @codemirror/state, y-codemirror.next, y-protocols, yjs (+12 more)
 
 ### Community 28 - "fetch-tectonic.mjs"
 Cohesion: 0.20
 Nodes (7): archive, argTriple, isWin, outDir, outFile, root, tmp
 
 ### Community 29 - "ReaderPage.tsx"
-Cohesion: 0.16
-Nodes (17): EMPTY, IconBtn(), isMac, PageInput(), PagePlaceholder, Popover, Reader(), SelectionPopover() (+9 more)
+Cohesion: 0.15
+Nodes (19): EMPTY, IconBtn(), isMac, PageInput(), PagePlaceholder, Popover, Reader(), ReaderPage() (+11 more)
 
 ### Community 30 - "compilerOptions"
 Cohesion: 0.10
@@ -316,11 +305,11 @@ Nodes (20): compilerOptions, allowImportingTsExtensions, baseUrl, isolatedModule
 
 ### Community 31 - "tauri.mjs"
 Cohesion: 0.15
-Nodes (10): @vitejs/plugin-react, DEV_CONFIG_PATH, resolveTauriArgs(), root, binPath, cliPkg, cliPkgPath, forwarded (+2 more)
+Nodes (10): @tailwindcss/vite, DEV_CONFIG_PATH, resolveTauriArgs(), root, binPath, cliPkg, cliPkgPath, forwarded (+2 more)
 
 ### Community 32 - "Editor.tsx"
-Cohesion: 0.11
-Nodes (20): @codemirror/language@^6.13.1, @codemirror/view@^6.44.2, @replit/codemirror-vim@^6.4.0, @codemirror/language, @codemirror/view, @replit/codemirror-vim, aiDecoEffect, aiDecoField (+12 more)
+Cohesion: 0.09
+Nodes (29): @codemirror/autocomplete@^6.20.4, @codemirror/language@^6.13.1, @codemirror/view@^6.44.2, @replit/codemirror-vim@^6.4.0, @codemirror/autocomplete, @codemirror/language, @codemirror/view, @replit/codemirror-vim (+21 more)
 
 ### Community 33 - "migrations.rs"
 Cohesion: 0.22
@@ -329,10 +318,6 @@ Nodes (6): V1, V2, V3, V4, V5, V6
 ### Community 34 - "ai_detector/mod.rs"
 Cohesion: 0.08
 Nodes (54): AI_DISCOURSE, AI_SAMPLE, AiFlaggedSpan, AiNgramHit, AiReport, AiSignalBreakdown, analyze_blocks(), analyze_plain_text() (+46 more)
-
-### Community 35 - "RightSidebar.tsx"
-Cohesion: 0.12
-Nodes (26): Frontend-dev: icon and update UI, writeText(), AnnotationCard, AnnotationList(), KIND_ICON, NotesEditor(), RightSidebar(), exportAnnotatedPdf() (+18 more)
 
 ### Community 36 - "PreReviseResearch"
 Cohesion: 0.25
@@ -347,7 +332,7 @@ Cohesion: 0.06
 Nodes (30): auth_path_isolates_dev_and_test_from_prod(), BLOB_FETCH_BATCH, commit_message_formats_co_authors_cleanly(), CommitHeadInfo, diff_commits(), find_unescaped_percent(), format_commit_message(), generate_revision_diff_pdf() (+22 more)
 
 ### Community 39 - "hub.rs"
-Cohesion: 0.08
+Cohesion: 0.09
 Nodes (19): AutoCheck, BRAINSTORM_SECTIONS, BRAINSTORM_STATUSES, BrainstormItem, build_readiness(), crud_roundtrip_for_notes_brainstorm_discussions_and_tasks(), DISCUSSION_KINDS, DiscussionEntry (+11 more)
 
 ### Community 40 - "env"
@@ -355,16 +340,16 @@ Cohesion: 0.12
 Nodes (16): GITHUB_TOKEN, PRR_GITHUB_CLIENT_ID, RELEASE_ID, RUN_NUMBER, SECRET_APPLE_CERTIFICATE, SECRET_APPLE_CERTIFICATE_PASSWORD, SECRET_APPLE_ID, SECRET_APPLE_PASSWORD (+8 more)
 
 ### Community 41 - "service.rs"
-Cohesion: 0.14
-Nodes (20): ActiveJob, apply_enable(), derive_state_order(), EVENT_PROGRESS, EVENT_STATE, files_of(), install_runtime(), installed_model_on_full_disk_is_not_below_minimum() (+12 more)
+Cohesion: 0.07
+Nodes (52): ActiveJob, apply_enable(), AssistantRuntime, calibrate(), clear_hf_token(), derive_state(), derive_state_order(), disable() (+44 more)
 
 ### Community 42 - "AppState"
-Cohesion: 0.10
-Nodes (33): AppResult, compile_project(), CompileLine, CompileResponse, create_project(), create_project_entry(), delete_project(), delete_project_entry() (+25 more)
+Cohesion: 0.08
+Nodes (32): compile_project(), CompileLine, CompileResponse, create_project(), create_project_entry(), delete_project(), delete_project_entry(), export_submission_package() (+24 more)
 
 ### Community 43 - "geometry.ts"
-Cohesion: 0.30
-Nodes (14): Frontend geometry helpers: `src/features/reader/geometry.ts`, bbox(), bottom(), clientRectsToPdfRects(), contains(), cornersBox(), mergeLineRects(), pdfRectsToCss() (+6 more)
+Cohesion: 0.18
+Nodes (19): 7. Reader integration (papers), Contract: M4, built-in PDF reader with highlights and notes, Data model (backend), Frontend geometry helpers: `src/features/reader/geometry.ts`, Markdown export format (exact), Reader UI (frontend), Rust module `src-tauri/src/annotations/mod.rs`, bbox() (+11 more)
 
 ### Community 44 - "build"
 Cohesion: 0.17
@@ -375,8 +360,8 @@ Cohesion: 0.17
 Nodes (12): with, args, cache, fetch-depth, includeUpdaterJson, key, node-version, releaseId (+4 more)
 
 ### Community 46 - "KnowledgeGraphPage.tsx"
-Cohesion: 0.12
-Nodes (22): buildKnowledgeGraph(), CANVAS_HEIGHT, CANVAS_WIDTH, clamp(), collectionNodeId(), deterministicHash(), FilterGraphResult, formatAuthorsFull() (+14 more)
+Cohesion: 0.10
+Nodes (36): buildKnowledgeGraph(), CANVAS_HEIGHT, CANVAS_WIDTH, clamp(), collectionNodeId(), deterministicHash(), filterGraph(), FilterGraphResult (+28 more)
 
 ### Community 47 - "settings.rs"
 Cohesion: 0.14
@@ -406,9 +391,9 @@ Nodes (8): concurrency, name, on, push, workflow_dispatch, permissions, contents
 Cohesion: 0.31
 Nodes (9): steps, steps, steps, id, if, name, run, shell (+1 more)
 
-### Community 54 - "relations.rs"
-Cohesion: 0.13
-Nodes (11): CiteOccurrence, ItemProjectLink, ItemUsageSummary, Library, manual_links_for_item(), manual_links_for_project(), ProjectPaperLink, ProjectPapersReport (+3 more)
+### Community 54 - "setup.ts"
+Cohesion: 0.16
+Nodes (16): CEILING_MODES, MODE_META, modeLabel(), formatEta(), INITIAL_WIZARD, LABELS, progressPercent(), WizardLocal (+8 more)
 
 ### Community 55 - "github_commands.rs"
 Cohesion: 0.10
@@ -427,24 +412,24 @@ Cohesion: 0.20
 Nodes (10): scripts, build, check, dev, fetch:tectonic, graph:update, preview, tauri (+2 more)
 
 ### Community 59 - "mathPreview.ts"
-Cohesion: 0.17
-Nodes (17): @codemirror/state@^6.7.6, @codemirror/state, BLACKBOARD_BOLD, findMathAtOffset(), findUnescapedDelimiter(), GREEK_LETTERS, IGNORED_NO_ARG_COMMANDS, isEscaped() (+9 more)
+Cohesion: 0.15
+Nodes (17): BLACKBOARD_BOLD, escapeHtml(), findMathAtOffset(), findUnescapedDelimiter(), GREEK_LETTERS, IGNORED_NO_ARG_COMMANDS, isEscaped(), latexMathHoverExtension() (+9 more)
 
 ### Community 60 - ".get_project"
-Cohesion: 0.26
-Nodes (7): Library, overleaf_style_bibliography(), Project, project_lifecycle_and_bibliography(), row(), safe_join(), slugify()
+Cohesion: 0.14
+Nodes (15): FileEntry, Library, overleaf_style_bibliography(), Project, project_lifecycle_and_bibliography(), rel_path(), row(), safe_join() (+7 more)
 
 ### Community 61 - "compilerOptions"
 Cohesion: 0.25
 Nodes (7): compilerOptions, allowSyntheticDefaultImports, composite, module, moduleResolution, skipLibCheck, include
 
 ### Community 62 - "download.rs"
-Cohesion: 0.11
-Nodes (25): client(), download_file(), downloads_full_resumes_and_restarts(), extract(), extracts_tar_gz_with_symlink_and_sets_exec_bit(), finish_rename(), hash_existing(), integrity_error() (+17 more)
+Cohesion: 0.08
+Nodes (23): ChunkState, download_file(), download_file_with_auth(), downloads_full_resumes_and_restarts(), extract(), extracts_tar_gz_with_symlink_and_sets_exec_bit(), hash_existing(), is_safe_relative() (+15 more)
 
 ### Community 63 - "calibrate.rs"
 Cohesion: 0.11
-Nodes (14): cancelled(), COMPLETION_TIMEOUT, free_port(), HEALTH_TIMEOUT, kill_slot(), Measurement, N_PREDICT, parse_timings() (+6 more)
+Nodes (13): cancelled(), COMPLETION_TIMEOUT, free_port(), HEALTH_TIMEOUT, kill_slot(), Measurement, N_PREDICT, parse_timings() (+5 more)
 
 ### Community 64 - "default.json"
 Cohesion: 0.33
@@ -459,8 +444,8 @@ Cohesion: 0.33
 Nodes (5): app, windows, identifier, productName, $schema
 
 ### Community 71 - "projects/mod.rs"
-Cohesion: 0.13
-Nodes (16): bibliography_files(), BIBLIOGRAPHY_RE, BibSync, cite_keys(), CITE_RE, COLS, COMMENT_RE, FileEntry (+8 more)
+Cohesion: 0.10
+Nodes (18): bibliography_files(), BIBLIOGRAPHY_RE, BibSync, cite_keys(), CITE_RE, COLS, COMMENT_RE, finds_cite_keys() (+10 more)
 
 ### Community 72 - "check.mjs"
 Cohesion: 0.22
@@ -475,20 +460,20 @@ Cohesion: 0.20
 Nodes (17): EditorHandle, applyPreserveCase(), buildFindRegex(), escapeRegex(), findMatchesInText(), FindOptions, latexCommentStart(), ProjectSearchHit (+9 more)
 
 ### Community 76 - "assistant/mod.rs"
-Cohesion: 0.20
-Nodes (7): BYTES_PER_GB, DISK_BYTES_PER_GB, fmt_num(), MIN_TOKENS_PER_SECOND, POLICY_VERSION, STARTER_MODEL_ID, types
+Cohesion: 0.17
+Nodes (9): random_api_key(), BYTES_PER_GB, DISK_BYTES_PER_GB, fmt_num(), MIN_TOKENS_PER_SECOND, POLICY_VERSION, sha256_hex(), STARTER_MODEL_ID (+1 more)
 
 ### Community 77 - "Workspace.tsx"
-Cohesion: 0.07
-Nodes (53): Scope, react-router-dom, vitest, AiDetectorPanel(), AiScoreBadge(), aiScoreTone(), HumanizeComingSoonButton(), AutoSyncOutcome (+45 more)
+Cohesion: 0.05
+Nodes (75): react, react-router-dom, @tauri-apps/plugin-opener, vitest, CATEGORY_ORDER, CommandPalette(), NAV, RailLink() (+67 more)
 
-### Community 78 - "historyTypes.ts"
-Cohesion: 0.22
-Nodes (11): HistoryFilter, HistorySource, mergeHistory(), MONTHS, parseTimestamp(), splitMessage(), sampleGitHub, sampleLocal (+3 more)
+### Community 78 - "webrtcProvider.ts"
+Cohesion: 0.17
+Nodes (18): BroadcastEnvelope, ByteReader, DEFAULT_ICE_SERVERS, encodeQueryAwarenessFrame(), encodeSyncStep1Frame(), encodeSyncStep2Frame(), encodeUpdateFrame(), InboundSignalingMessage (+10 more)
 
-### Community 79 - "CommandPalette.tsx"
-Cohesion: 0.15
-Nodes (17): zustand, CATEGORY_ORDER, CommandPalette(), CommandCategory, CommandEntry, filterCommands(), isSubsequence(), scoreCommand() (+9 more)
+### Community 79 - "commandPaletteLogic.ts"
+Cohesion: 0.36
+Nodes (6): CommandCategory, CommandEntry, filterCommands(), isSubsequence(), scoreCommand(), SAMPLE
 
 ### Community 80 - "styleAudit.ts"
 Cohesion: 0.13
@@ -507,15 +492,15 @@ Cohesion: 0.06
 Nodes (33): Adding code signing later, How a release happens, Installing an unsigned build for the first time, One-time setup, Releasing PreReviseResearch, 1. Status at a glance, 2. Open item: finish the first release (do this before M7), 3. M7: submission and revision tracker (next feature, team job) (+25 more)
 
 ### Community 84 - "PaperIntelligenceSection.tsx"
-Cohesion: 0.09
-Nodes (50): 16.3 Frontend, CEILING_MODES, CeilingPicker(), MODE_META, modeLabel(), AskCloudComingSoonButton(), CloudAnswersComingSoonRow(), ProSoonBadge() (+42 more)
+Cohesion: 0.14
+Nodes (29): CeilingPicker(), initialModelId(), ceilingSummary(), formatTps(), modeAllowed(), AnalyzeStep(), CalibrateStep(), CeilingStep() (+21 more)
 
 ### Community 85 - "assistant/tests.rs"
 Cohesion: 0.05
 Nodes (29): EMB, enable_keeps_setup_models_and_calibration(), extract_zip_flat(), extract_zip_rejects_parent_traversal(), full_pi(), merged_from_ui_keeps_owned_fields(), pi_settings_tolerate_unknown_future_fields(), Q06 (+21 more)
 
 ### Community 86 - "AppError"
-Cohesion: 0.15
+Cohesion: 0.13
 Nodes (11): join_err(), AppError, Db, Git, Http, Io, Json, Migration (+3 more)
 
 ### Community 87 - "api_headers"
@@ -523,28 +508,32 @@ Cohesion: 0.23
 Nodes (24): accept_invitation(), api_headers(), check_github_response(), create_blob(), create_repo(), download_tree_blobs(), fetch_blob_bytes(), fetch_commit_head() (+16 more)
 
 ### Community 88 - "Button"
-Cohesion: 0.08
-Nodes (74): clsx, lucide-react, react, @tauri-apps/plugin-dialog, @tauri-apps/plugin-opener, ComingSoon(), Kind, Toast (+66 more)
+Cohesion: 0.07
+Nodes (64): Button, Dialog(), Field(), Input, Choice, CHOICE_DESCRIPTIONS, ConflictResolverModal(), Props (+56 more)
 
-### Community 89 - "AppHandle"
-Cohesion: 0.26
-Nodes (15): disable(), emit_state(), enable(), ensure_starter_model(), list_models(), pi_snapshot(), platform_supported(), remove_data() (+7 more)
+### Community 89 - "download_file_inner"
+Cohesion: 0.22
+Nodes (18): chunks_state_path(), client(), download_file_inner(), download_parallel(), file_label(), finish_rename(), integrity_error(), is_loopback_http() (+10 more)
 
 ### Community 90 - "synctex.rs"
-Cohesion: 0.22
+Cohesion: 0.20
 Nodes (7): forward_and_inverse(), Node, parse_nums(), PdfLocation, SAMPLE, SourceLocation, SyncTex
 
-### Community 91 - "KnowledgeGraphPage.tsx"
-Cohesion: 0.22
-Nodes (15): filterGraph(), clampScale(), CollectionInspector(), computeFitTransform(), curvedEdgePath(), EMPTY_ITEM_FILTER, FILTER_OPTIONS, formatAuthors() (+7 more)
+### Community 91 - "hf_auth.rs"
+Cohesion: 0.24
+Nodes (12): auth_path(), clear_token(), HF_WHOAMI_URL, load_saved(), read_system_token(), resolve_token(), save_stored(), saved_token_round_trip_and_clear() (+4 more)
 
 ### Community 92 - "assistant_commands.rs"
-Cohesion: 0.15
-Nodes (14): assistant_calibrate(), assistant_cancel_job(), assistant_disable(), assistant_download_model(), assistant_enable(), assistant_ensure_starter_model(), assistant_get_status(), assistant_list_models() (+6 more)
+Cohesion: 0.16
+Nodes (18): assistant_calibrate(), assistant_cancel_job(), assistant_clear_hf_token(), assistant_disable(), assistant_download_model(), assistant_enable(), assistant_ensure_starter_model(), assistant_get_status() (+10 more)
 
-### Community 94 - "start_download"
-Cohesion: 0.27
-Nodes (8): calibrate(), emit_progress(), installed_files(), platform_runtime(), platform_runtime_id(), run_download(), runtime_installed(), start_download()
+### Community 93 - "render_response_letter"
+Cohesion: 0.33
+Nodes (10): latex_escape(), render_response_letter(), letter_comment_block_shape(), letter_escapes_reviewer_and_text_but_not_response(), letter_groups_reviewers_in_first_appearance_order(), letter_header_omits_empty_venue(), letter_header_with_venue(), letter_pending_response_and_linked_file_suffix() (+2 more)
+
+### Community 94 - "CloudComingSoon.tsx"
+Cohesion: 0.53
+Nodes (5): 16.3 Frontend, AskCloudComingSoonButton(), CloudAnswersComingSoonRow(), ProSoonBadge(), useAssistantStatus()
 
 ### Community 95 - "tex_cache.rs"
 Cohesion: 0.19
@@ -574,53 +563,49 @@ Nodes (27): 10.1 In v1: "Coming soon" placeholders only, 10.2 When Pro is built,
 Cohesion: 0.21
 Nodes (6): data_dir(), models_dir(), runtime_dir(), estimate(), label_for(), QualityRubric
 
-### Community 102 - "notifications.ts"
-Cohesion: 0.25
-Nodes (11): checkOnce(), loadStore(), notificationKey(), notificationText(), NOTIFY_AT, pickNotifications(), saveStore(), SentStore (+3 more)
+### Community 102 - "App.tsx"
+Cohesion: 0.09
+Nodes (32): @tanstack/react-query, App(), KnowledgeGraphPage, Lazy(), ProjectsPage, ProjectTracker, ReaderPage, SettingsPage (+24 more)
 
 ### Community 103 - "runtime.rs"
-Cohesion: 0.26
-Nodes (8): env_override(), installed_server_path(), plan(), plan_for_device(), server_args(), SERVER_EXE, server_path(), CatalogRuntime
+Cohesion: 0.27
+Nodes (7): env_override(), installed_server_path(), plan(), plan_for_device(), server_args(), SERVER_EXE, server_path()
 
 ### Community 104 - "compile.rs"
-Cohesion: 0.19
+Cohesion: 0.26
 Nodes (8): compile(), CompileResult, compiles_template_with_citation(), EXE, manual_compile(), project_file_mapper(), tectonic_path(), which()
 
 ### Community 105 - "tracker/ui.tsx"
-Cohesion: 0.09
-Nodes (47): Frontend (`src/**`), Props, daysUntil(), DeadlineTone, deadlineTone(), formatDaysLeft(), formatPlainDate(), formatTimestamp() (+39 more)
+Cohesion: 0.06
+Nodes (75): Frontend (`src/**`), Scope, clsx, lucide-react, ComingSoon(), EmptyState(), Kbd(), Variant (+67 more)
 
 ### Community 106 - "profile"
 Cohesion: 0.12
 Nodes (23): discrete(), four_gb_ram_device_supports_and_recommends_starter_model(), fp(), hardware_downgraded_rules(), mac32(), metal(), model_list_download_bytes_uses_platform_runtime(), model_list_recommends_proper_llm_per_hardware() (+15 more)
 
 ### Community 107 - "ModelPicker.tsx"
-Cohesion: 0.42
-Nodes (8): ExtLink(), indexText(), ModelCardView, ModelPicker(), openExternal(), speedText(), qualityText(), ModelCard
+Cohesion: 0.38
+Nodes (10): ExtLink(), indexText(), ModelCardView, ModelPicker(), openExternal(), speedText(), formatBytes(), formatGb() (+2 more)
 
 ### Community 108 - "load_auth"
 Cohesion: 0.26
 Nodes (16): auth_path(), auth_status(), effective_client_id(), fetch_authenticated_user(), GitHubAuthStatus, GitHubDevicePoll, GitHubDeviceStart, GitHubUser (+8 more)
 
 ### Community 109 - "types.rs"
-Cohesion: 0.20
-Nodes (15): BenchmarkSource, ConfidenceThresholds, ModelCard, ModelList, ModelRole, Embedder, Generator, ModelSupport (+7 more)
+Cohesion: 0.11
+Nodes (27): BenchmarkSource, Calibration, CalibrationResult, Capability, Embeddings, Text, Vision, CatalogFile (+19 more)
 
 ### Community 110 - "support"
-Cohesion: 0.18
-Nodes (17): BUNDLED, is_installed(), largest_by_params(), load_bundled(), missing_bytes(), model_list(), next_smaller_supported(), range_for() (+9 more)
+Cohesion: 0.19
+Nodes (15): BUNDLED, is_installed(), largest_by_params(), load_bundled(), missing_bytes(), model_list(), next_smaller_supported(), range_for() (+7 more)
 
 ### Community 112 - "stub_server"
 Cohesion: 0.21
 Nodes (16): body_and_sha(), download_cancel_keeps_part(), download_full_and_verified(), download_refuses_when_disk_too_small(), download_rejects_non_https(), download_restarts_when_server_ignores_range(), download_resumes_with_range_206(), download_sha_mismatch_deletes_part() (+8 more)
 
-### Community 113 - "parse_log"
-Cohesion: 0.23
-Nodes (12): current_file(), enrich(), enrich_all(), package_for_command(), package_for_env(), parse_log(), parses_errors_and_warnings_with_files_and_suggestions(), Problem (+4 more)
-
 ### Community 114 - "PageView.tsx"
-Cohesion: 0.21
-Nodes (17): pageText(), DrawOverlay(), NewAnnotation, NoteComposer(), PageView, pos(), Props, FindHit (+9 more)
+Cohesion: 0.22
+Nodes (16): Hit, DrawOverlay(), NewAnnotation, NoteComposer(), PageView, pos(), Props, FindHit (+8 more)
 
 ### Community 115 - "diff.test.ts"
 Cohesion: 0.23
@@ -631,8 +616,8 @@ Cohesion: 0.24
 Nodes (9): css(), expectClose(), expectCssClose(), expectPdfClose(), LETTER, ROTATIONS, sampleRects(), SCALES (+1 more)
 
 ### Community 117 - "useAssistantEvents.ts"
-Cohesion: 0.36
-Nodes (7): smoothSpeed(), SPEED_ALPHA, SpeedSample, AssistantEvents, AssistantEventsState, ASSISTANT_EVENTS, JobProgress
+Cohesion: 0.33
+Nodes (8): smoothSpeed(), SPEED_ALPHA, SpeedSample, AssistantEvents, AssistantEventsState, useAssistantEvents(), ASSISTANT_EVENTS, JobProgress
 
 ### Community 118 - "AbstainReason"
 Cohesion: 0.20
@@ -647,24 +632,20 @@ Cohesion: 0.22
 Nodes (11): extract_sets_server_binary_executable(), extract_tar_gz_rejects_nested_traversal(), extract_tar_gz_rejects_parent_traversal(), extract_tar_gz_with_symlink(), octal(), tar_header(), TarEntry, Dir (+3 more)
 
 ### Community 121 - "usePdfDocument.ts"
-Cohesion: 0.24
-Nodes (9): 7. Reader integration (papers), pdfjs-dist@~4.10.38, pdfjs-dist, PageSize, PdfDoc, sizeOf(), usePdfDocument(), extractPdfText() (+1 more)
+Cohesion: 0.32
+Nodes (7): pdfjs-dist@~4.10.38, pdfjs-dist, PageSize, PdfDoc, sizeOf(), usePdfDocument(), loadPdf()
 
 ### Community 122 - "AssistantState"
 Cohesion: 0.22
 Nodes (9): AssistantState, Calibrating, Downloading, Error, NeedsSetup, Off, Paused, Ready (+1 more)
-
-### Community 123 - "completions.ts"
-Cohesion: 0.29
-Nodes (9): @codemirror/autocomplete@^6.20.4, @codemirror/autocomplete, citeSource(), commandSource(), ENVIRONMENTS, fileSource(), latexCompletions(), refSource() (+1 more)
 
 ### Community 124 - "LeftSidebar.tsx"
 Cohesion: 0.31
 Nodes (8): LeftSidebar(), Outline(), OutlineItem(), OutlineNode, Size, TabBtn(), Thumb, Thumbnails()
 
 ### Community 125 - "AssistantStatus"
-Cohesion: 0.20
-Nodes (10): JobKind, Calibrate, Download, Index, JobPhase, Cancelled, Done, Error (+2 more)
+Cohesion: 0.12
+Nodes (17): AssistantStatus, JobKind, Calibrate, Download, Index, JobPhase, Cancelled, Done (+9 more)
 
 ### Community 126 - "Item"
 Cohesion: 0.42
@@ -672,7 +653,7 @@ Nodes (7): buildFtsClaimQuery(), ClaimCitationMatch, extractClaimKeywords(), ran
 
 ### Community 127 - "path"
 Cohesion: 0.27
-Nodes (8): c(), latex_escape(), PREAMBLE, render_response_letter(), renders_groups_and_links(), write_atomic(), letter_header_omits_empty_venue(), letter_header_with_venue()
+Nodes (4): c(), PREAMBLE, renders_groups_and_links(), write_atomic()
 
 ### Community 128 - "propose"
 Cohesion: 0.33
@@ -682,77 +663,53 @@ Nodes (4): floor_half(), propose(), safe_defaults(), validate_within()
 Cohesion: 0.39
 Nodes (6): assert_ceiling(), assert_mode_flags(), propose_mac16_all_modes(), propose_mac32_all_modes(), propose_mac8_all_modes(), propose_reserve_with_fraction_in_warning()
 
-### Community 130 - "CeilingMode"
-Cohesion: 0.21
-Nodes (12): AssistantStatus, Calibration, CalibrationResult, Ceiling, CeilingMode, Balanced, Eco, Performance (+4 more)
+### Community 130 - "GpuKind"
+Cohesion: 0.14
+Nodes (16): Ceiling, CeilingMode, Balanced, Eco, Performance, CeilingProposal, DeviceProfile, GpuInfo (+8 more)
 
 ### Community 131 - "RemoveScope"
 Cohesion: 0.50
 Nodes (4): RemoveScope, All, Index, Models
 
 ### Community 132 - "find.ts"
-Cohesion: 0.32
-Nodes (7): findInPdf(), Hit, indexCache, IndexedPage, indexPage(), rectsFor(), textCache
-
-### Community 133 - "Library"
-Cohesion: 0.11
-Nodes (12): DB_FILE, hostname(), Library, LibraryInfo, LOCK_FILE, open_creates_layout_and_lock(), count(), date() (+4 more)
-
-### Community 134 - "Contract: M4, built-in PDF reader with highlights and notes"
-Cohesion: 0.25
-Nodes (7): Contract: M4, built-in PDF reader with highlights and notes, Data model (backend), Markdown export format (exact), Reader UI (frontend), Rust module `src-tauri/src/annotations/mod.rs`, Tauri commands (register in `src-tauri/src/lib.rs`), ItemNote
+Cohesion: 0.36
+Nodes (7): findInPdf(), indexCache, IndexedPage, indexPage(), pageText(), rectsFor(), textCache
 
 ### Community 135 - "selection.ts"
-Cohesion: 0.53
-Nodes (5): CssRect, clipRange(), collect(), PageSelection, selectionByPage()
+Cohesion: 0.36
+Nodes (7): CssRect, onMouseUp(), readSelection(), clipRange(), collect(), PageSelection, selectionByPage()
 
 ### Community 137 - "16.2 Commands (all `async`; never hold the library mutex; none needs a library open)"
-Cohesion: 0.21
-Nodes (12): 11. Data and storage, 16.2 Commands (all `async`; never hold the library mutex; none needs a library open), 3. First-run setup (Settings → Paper Intelligence), Migration V6 (append-only; never edit V1 to V5), Settings, calibration(), ceiling(), readyStatus() (+4 more)
+Cohesion: 0.19
+Nodes (13): 11. Data and storage, 16.2 Commands (all `async`; never hold the library mutex; none needs a library open), 3. First-run setup (Settings → Paper Intelligence), Migration V6 (append-only; never edit V1 to V5), Settings, calibration(), ceiling(), readyStatus() (+5 more)
 
 ### Community 138 - "AskScope"
 Cohesion: 0.22
 Nodes (9): AnswerRequest, AskScope, Paper, Project, Evidence, EvidenceKind, Figure, Sentence (+1 more)
 
-### Community 139 - "Capability"
-Cohesion: 0.50
-Nodes (4): Capability, Embeddings, Text, Vision
-
 ### Community 141 - "Contract: M7, submission and revision tracker"
 Cohesion: 0.25
 Nodes (7): Contract: M7, submission and revision tracker, IPC commands (`src-tauri/src/tracker_commands.rs`, registered in `lib.rs`), Rust module `src-tauri/src/tracker/mod.rs`, Tests (test engineer), `tracker/letter.rs`, `tracker/snapshots.rs` (git2, one repo per project dir), `tracker/split.rs`: pure, no DB
 
-### Community 142 - "GpuKind"
-Cohesion: 0.25
-Nodes (8): DeviceProfile, GpuInfo, GpuKind, AppleMetal, Discrete, Integrated, None, Unknown
-
-### Community 143 - "FileTree.tsx"
-Cohesion: 0.43
-Nodes (6): buildTree(), FileTree, iconFor(), Node, TinyBtn(), FileEntry
-
-### Community 144 - "SafeModeReason"
-Cohesion: 0.33
-Nodes (6): SafeModeReason, DeviceBelowMinimum, HardwareChanged, ModelExceedsCeiling, RepeatedFailures, UnsupportedPlatform
-
 ## Knowledge Gaps
-- **94 isolated node(s):** `prereviseresearch`, `Direct`, `Compressed`, `Free`, `Null` (+89 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 896 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **11 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **96 isolated node(s):** `prereviseresearch`, `Direct`, `Compressed`, `Free`, `Null` (+91 more)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 909 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **8 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `AppResult` connect `AppState` to `propose`, `commands.rs`, `.ingest`, `annotations/mod.rs`, `Library`, `tracker/tests.rs`, `bibparse.rs`, `propose_ceiling`, `tracker/mod.rs`, `snapshots.rs`, `AppResult`, `latexdiff.rs`, `pdf_embed.rs`, `figures.rs`, `github/mod.rs`, `hub.rs`, `service.rs`, `settings.rs`, `submission.rs`, `git_remote.rs`, `relations.rs`, `github_commands.rs`, `.get_project`, `download.rs`, `calibrate.rs`, `projects/mod.rs`, `assistant/mod.rs`, `annotation_commands.rs`, `merge.rs`, `api_headers`, `AppHandle`, `synctex.rs`, `assistant_commands.rs`, `start_download`, `tex_cache.rs`, `sync_project_files`, `compile.rs`, `load_auth`, `support`, `AssistantRuntime`, `path`?**
-  _High betweenness centrality (0.149) - this node is a cross-community bridge._
-- **Are the 34 inferred relationships involving `AppResult` (e.g. with `free_port()` and `parse_timings()`) actually correct?**
-  _`AppResult` has 34 INFERRED edges - model-reasoned connections that need verification._
+- **Why does `AppResult` connect `assistant_commands.rs` to `propose`, `commands.rs`, `.ingest`, `annotations/mod.rs`, `items.rs`, `annotations/tests.rs`, `snapshot`, `bibparse.rs`, `tracker/mod.rs`, `snapshots.rs`, `AppResult`, `latexdiff.rs`, `pdf_embed.rs`, `figures.rs`, `github/mod.rs`, `hub.rs`, `service.rs`, `AppState`, `settings.rs`, `submission.rs`, `git_remote.rs`, `github_commands.rs`, `.get_project`, `download.rs`, `calibrate.rs`, `projects/mod.rs`, `assistant/mod.rs`, `annotation_commands.rs`, `merge.rs`, `AppError`, `api_headers`, `download_file_inner`, `synctex.rs`, `hf_auth.rs`, `tex_cache.rs`, `sync_project_files`, `compile.rs`, `load_auth`, `support`, `path`?**
+  _High betweenness centrality (0.110) - this node is a cross-community bridge._
+- **Are the 44 inferred relationships involving `AppResult` (e.g. with `free_port()` and `parse_timings()`) actually correct?**
+  _`AppResult` has 44 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `prereviseresearch`, `Direct`, `Compressed` to the rest of the system?**
-  _94 weakly-connected nodes found - possible documentation gaps or missing edges._
+  _96 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `commands.rs` be split into smaller, more focused modules?**
-  _Cohesion score 0.09653092006033183 - nodes in this community are weakly interconnected._
-- **Why does `vitest` connect `Workspace.tsx` to `ItemDetail.tsx`, `release-config.test.ts`, `SettingsPage.tsx`, `package.json`, `RelatedPapersTab.tsx`, `webrtcProvider.ts`, `tauri.mjs`, `RightSidebar.tsx`, `KnowledgeGraphPage.tsx`, `analysis.ts`, `mathPreview.ts`, `findReplace.ts`, `historyTypes.ts`, `CommandPalette.tsx`, `styleAudit.ts`, `PaperIntelligenceSection.tsx`, `set-version.mjs`, `notifications.ts`, `tracker/ui.tsx`, `diff.test.ts`, `geometry.test.ts`, `useAssistantEvents.ts`, `Item`?**
-  _High betweenness centrality (0.022) - this node is a cross-community bridge._
+  _Cohesion score 0.10204081632653061 - nodes in this community are weakly interconnected._
+- **Why does `vitest` connect `Workspace.tsx` to `ItemDetail.tsx`, `release-config.test.ts`, `queries.ts`, `SettingsPage.tsx`, `package.json`, `RightSidebar.tsx`, `CollabSession`, `tauri.mjs`, `KnowledgeGraphPage.tsx`, `analysis.ts`, `setup.ts`, `mathPreview.ts`, `findReplace.ts`, `commandPaletteLogic.ts`, `styleAudit.ts`, `Button`, `set-version.mjs`, `App.tsx`, `tracker/ui.tsx`, `diff.test.ts`, `geometry.test.ts`, `useAssistantEvents.ts`, `Item`?**
+  _High betweenness centrality (0.027) - this node is a cross-community bridge._
 - **Should `.ingest` be split into smaller, more focused modules?**
-  _Cohesion score 0.05711849957374254 - nodes in this community are weakly interconnected._
-- **Why does `AppError` connect `AppError` to `commands.rs`, `.ingest`, `annotations/mod.rs`, `Library`, `annotations/tests.rs`, `bibparse.rs`, `tracker/mod.rs`, `snapshots.rs`, `AppResult`, `latexdiff.rs`, `pdf_embed.rs`, `github/mod.rs`, `hub.rs`, `AppState`, `settings.rs`, `submission.rs`, `git_remote.rs`, `relations.rs`, `github_commands.rs`, `download.rs`, `calibrate.rs`, `projects/mod.rs`, `assistant/mod.rs`, `annotation_commands.rs`, `merge.rs`, `synctex.rs`, `compile.rs`?**
+  _Cohesion score 0.0990990990990991 - nodes in this community are weakly interconnected._
+- **Why does `Workspace()` connect `Workspace.tsx` to `Editor.tsx`, `ItemDetail.tsx`, `tracker/ui.tsx`, `findReplace.ts`, `queries.ts`, `types.ts`, `SettingsPage.tsx`, `analysis.ts`, `styleAudit.ts`, `PreReviseResearch`, `Button`, `RightSidebar.tsx`, `CollabSession`, `Item`?**
   _High betweenness centrality (0.012) - this node is a cross-community bridge._
