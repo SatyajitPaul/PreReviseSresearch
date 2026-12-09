@@ -480,6 +480,8 @@ export const api = {
     invoke<AssistantStatus>("assistant_set_ceiling", { ceiling }),
   assistantResetSafeDefaults: () => invoke<AssistantStatus>("assistant_reset_safe_defaults"),
   assistantDisable: () => invoke<AssistantStatus>("assistant_disable"),
+  /** Re-enable after Disable, keeping setup when it is still valid (no hardware downgrade). */
+  assistantEnable: () => invoke<AssistantStatus>("assistant_enable"),
   assistantRemoveData: (scope: RemoveScope) =>
     invoke<AssistantStatus>("assistant_remove_data", { scope }),
 };

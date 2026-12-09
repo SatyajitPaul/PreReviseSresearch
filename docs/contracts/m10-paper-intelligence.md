@@ -248,3 +248,9 @@ Source of truth in code: `src-tauri/src/assistant/types.rs` (types), `src-tauri/
 ### 16.4 Tests (owned by test-engineer)
 - `src-tauri/src/assistant/tests.rs` (included by `#[cfg(test)] mod tests;` in `assistant/mod.rs`): ceiling math for 8/16/32 GB profiles and all modes; `validate_within`; `safe_defaults`; quality rubric both bases and unknown quant; catalog parses, every model/runtime has a 64-hex sha256, https URL, positive size, exactly one recommended generator, `defaultEmbedderId` exists; `support` reasons and order; `model_list` ordering, `recommended_id` fallback, `download_bytes`, measured speed; `next_smaller_supported`; `device_class`; `hardware_downgraded`; `runtime::plan` and `server_args`; `download_file` against a local `std::net::TcpListener` HTTP server (full, resume with 206, server ignores Range with 200, sha mismatch deletes .part, cancel keeps .part, non-https rejected); `extract` rejects path traversal; settings: old JSON without `paperIntelligence` parses, round-trip, `merged_from_ui` keeps the block; `AnswerResult` default provider is `local`.
 - `src/features/assistant/setup.test.ts`: every helper in `setup.ts`.
+
+### 16.5 Changes after Phase 1 verification (2026-12-09)
+- `AssistantStatus.platformSupported: bool`, from OS/arch + `catalog::runtime_for` only. `assistant_get_status` must not probe hardware or start processes while `enabled` is false; it returns `off` straight away.
+- New command `assistant_enable() -> AssistantStatus`: sets `enabled = true` and keeps setup, models and calibration. Hardware is re-checked on the next status call (a downgrade gives `safeMode`/`hardwareChanged`). The UI calls it from Off when `setupComplete` is true; otherwise Enable opens the wizard.
+- Units: RAM figures are binary GB (GiB, matching how RAM is sold); disk and file sizes are decimal GB (1e9, matching `formatBytes` and how disks are sold).
+- `PRR_LLAMA_SERVER` is honoured in debug builds only.

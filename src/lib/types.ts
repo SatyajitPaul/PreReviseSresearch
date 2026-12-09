@@ -883,6 +883,8 @@ export interface AssistantStatus {
   catalogVersion: string;
   policyVersion: string;
   diskUsedBytes: number;
+  /** Cheap OS/arch check (a runtime exists for this platform); computed without probing hardware. */
+  platformSupported: boolean;
 }
 
 export type RemoveScope = "models" | "index" | "all";
