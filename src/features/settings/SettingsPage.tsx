@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { CheckCircle2, ExternalLink, Github, RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import appIcon from "@/assets/app-icon.svg";
 import { Button, Field, Input, Select } from "@/components/ui";
 import { toast } from "@/components/toast";
@@ -16,6 +16,11 @@ import { keys, useLibrary, useSaveSettings, useSettings } from "@/lib/queries";
 import type { GitHubAuthStatus, Settings } from "@/lib/types";
 import { appVersion, checkForUpdate, clearDismissed, releasesUrl, useUpdater } from "@/lib/updater";
 import { OfflineTexSection } from "./OfflineTexSection";
+
+// M10: kept out of the main chunk (Settings is not a lazy route).
+const PaperIntelligenceSection = lazy(() =>
+  import("./PaperIntelligenceSection").then((m) => ({ default: m.PaperIntelligenceSection })),
+);
 
 export function SettingsPage() {
   const { data: settings } = useSettings();
@@ -136,6 +141,12 @@ export function SettingsPage() {
 
         <div className="mt-10">
           <OfflineTexSection />
+        </div>
+
+        <div className="mt-10">
+          <Suspense fallback={null}>
+            <PaperIntelligenceSection />
+          </Suspense>
         </div>
 
         <div className="mt-10">

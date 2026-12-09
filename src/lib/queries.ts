@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useRef } from "react";
 import { api } from "./ipc";
 import type {
@@ -16,6 +16,8 @@ import type {
   Stage,
   TrackerCard,
   BrainstormSection,
+  CeilingMode,
+  CeilingProposal,
   BrainstormStatus,
   DiscussionKind,
   PaperRole,
@@ -55,9 +57,50 @@ export const keys = {
   projectTasks: (projectId: number, kind?: TaskKind | null) =>
     ["projectTasks", projectId, kind ?? "all"] as const,
   projectReadiness: (projectId: number) => ["projectReadiness", projectId] as const,
+  // M10 Paper Intelligence
+  assistantStatus: ["assistantStatus"] as const,
+  assistantModels: ["assistantModels"] as const,
+  deviceProfile: ["deviceProfile"] as const,
+  ceilingProposal: (mode: CeilingMode) => ["ceilingProposal", mode] as const,
 };
 
 export const useLibrary = () => useQuery({ queryKey: keys.library, queryFn: api.currentLibrary });
+// M10 Paper Intelligence. Status is pushed via `assistant://state` (useAssistantEvents).
+export const useAssistantStatus = () =>
+  useQuery({ queryKey: keys.assistantStatus, queryFn: api.assistantGetStatus });
+export const useAssistantModels = (enabled: boolean) =>
+  useQuery({ queryKey: keys.assistantModels, queryFn: api.assistantListModels, enabled });
+/** Hardware probe: only run once the user opts in; cached for the app session. */
+export const useDeviceProfile = (enabled: boolean) =>
+  useQuery({
+    queryKey: keys.deviceProfile,
+    queryFn: api.assistantProfileDevice,
+    enabled,
+    staleTime: Infinity,
+  });
+
+const CEILING_MODES: CeilingMode[] = ["eco", "balanced", "performance"];
+/** One proposal per mode (derived from the cached device profile on the backend). */
+export function useCeilingProposals(enabled: boolean) {
+  const results = useQueries({
+    queries: CEILING_MODES.map((mode) => ({
+      queryKey: keys.ceilingProposal(mode),
+      queryFn: () => api.assistantProposeCeiling(mode),
+      enabled,
+      staleTime: Infinity,
+    })),
+  });
+  const proposals: Partial<Record<CeilingMode, CeilingProposal>> = {};
+  results.forEach((r, i) => {
+    if (r.data) proposals[CEILING_MODES[i]] = r.data;
+  });
+  return {
+    proposals,
+    isLoading: results.some((r) => r.isLoading),
+    error: results.find((r) => r.error)?.error ?? null,
+  };
+}
+
 export const useSettings = () => useQuery({ queryKey: keys.settings, queryFn: api.getSettings });
 export const useItems = (f: ItemFilter) =>
   useQuery({ queryKey: keys.items(f), queryFn: () => api.listItems(f) });
