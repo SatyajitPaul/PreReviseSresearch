@@ -94,7 +94,10 @@ describe("wizardStepFor", () => {
 
   it("disabled + open: analyze first, then ceiling", () => {
     expect(wizardStepFor(status(), local({ open: true }), "appleSilicon")).toBe("analyze");
+    expect(wizardStepFor(status(), local({ open: true }), "macIntel")).toBe("analyze");
+    expect(wizardStepFor(status(), local({ open: true }), "linuxGpu")).toBe("analyze");
     expect(wizardStepFor(status(), local({ open: true, analyzed: true }), "windowsCpu")).toBe("ceiling");
+    expect(wizardStepFor(status(), local({ open: true, analyzed: true }), "linuxCpu")).toBe("ceiling");
   });
 
   it("downloading / calibrating states take priority over local flags", () => {

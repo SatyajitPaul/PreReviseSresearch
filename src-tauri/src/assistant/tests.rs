@@ -136,10 +136,10 @@ fn win_gpu16() -> DeviceProfile {
         DeviceClass::WindowsGpu,
     )
 }
-/// Linux: unsupported platform.
-fn linux16() -> DeviceProfile {
+/// Unsupported platform (no runtime in catalog).
+fn unsupported_device() -> DeviceProfile {
     profile(
-        "linux",
+        "freebsd",
         "x86_64",
         16.0,
         8,
@@ -174,6 +174,7 @@ const Q15: &str = "qwen2.5-1.5b-instruct-q4km";
 const Q17: &str = "qwen3-1.7b-q8";
 const Q4: &str = "qwen3-4b-q4km";
 const Q8: &str = "qwen3-8b-q4km";
+const Q14: &str = "qwen3-14b-q4km";
 const EMB: &str = "nomic-embed-text-v1.5-q8";
 
 const SIZE_Q15: u64 = 1_117_320_736;
@@ -242,10 +243,13 @@ fn serde_names_match_types_ts() {
         to_value(DeviceClass::AppleSilicon).unwrap(),
         json!("appleSilicon")
     );
+    assert_eq!(to_value(DeviceClass::MacIntel).unwrap(), json!("macIntel"));
     assert_eq!(
         to_value(DeviceClass::WindowsGpu).unwrap(),
         json!("windowsGpu")
     );
+    assert_eq!(to_value(DeviceClass::LinuxGpu).unwrap(), json!("linuxGpu"));
+    assert_eq!(to_value(DeviceClass::LinuxCpu).unwrap(), json!("linuxCpu"));
     assert_eq!(to_value(GpuKind::AppleMetal).unwrap(), json!("appleMetal"));
     assert_eq!(
         to_value(CeilingMode::Performance).unwrap(),
@@ -365,7 +369,7 @@ fn device_class_rules() {
     );
     assert_eq!(
         device_class("windows", "x86_64", &g(GpuKind::Integrated)),
-        DeviceClass::WindowsGpu
+        DeviceClass::WindowsCpu
     );
     assert_eq!(
         device_class("windows", "x86_64", &g(GpuKind::None)),
@@ -375,21 +379,29 @@ fn device_class_rules() {
         device_class("windows", "x86_64", &g(GpuKind::Unknown)),
         DeviceClass::WindowsCpu
     );
-    // Intel Mac, Windows ARM, Linux.
+    // Intel Mac, Windows ARM, Linux are supported.
     assert_eq!(
         device_class("macos", "x86_64", &g(GpuKind::Integrated)),
-        DeviceClass::Unsupported
+        DeviceClass::MacIntel
     );
     assert_eq!(
         device_class("windows", "aarch64", &g(GpuKind::Integrated)),
-        DeviceClass::Unsupported
+        DeviceClass::WindowsCpu
+    );
+    assert_eq!(
+        device_class("windows", "aarch64", &g(GpuKind::Discrete)),
+        DeviceClass::WindowsGpu
     );
     assert_eq!(
         device_class("linux", "x86_64", &g(GpuKind::Discrete)),
-        DeviceClass::Unsupported
+        DeviceClass::LinuxGpu
     );
     assert_eq!(
         device_class("linux", "aarch64", &g(GpuKind::None)),
+        DeviceClass::LinuxCpu
+    );
+    assert_eq!(
+        device_class("freebsd", "x86_64", &g(GpuKind::None)),
         DeviceClass::Unsupported
     );
     assert_eq!(
@@ -931,7 +943,8 @@ fn quality_labels_for_bundled_models() {
     assert_eq!(lab(Q17).label, QualityLabel::Basic);
     assert_eq!(lab(Q4).label, QualityLabel::Good);
     assert_eq!(lab(Q8).label, QualityLabel::Better);
-    for id in [Q15, Q17, Q4, Q8] {
+    assert_eq!(lab(Q14).label, QualityLabel::Best);
+    for id in [Q15, Q17, Q4, Q8, Q14] {
         assert_eq!(
             lab(id).basis,
             QualityBasis::SizeOnly,
@@ -952,8 +965,8 @@ fn quality_labels_for_bundled_models() {
 fn bundled_catalog_parses() {
     let c = cat();
     assert!(!c.catalog_version.is_empty());
-    assert_eq!(c.models.len(), 5);
-    assert_eq!(c.runtimes.len(), 2);
+    assert_eq!(c.models.len(), 6);
+    assert_eq!(c.runtimes.len(), 6);
 }
 
 #[test]
@@ -1063,12 +1076,22 @@ fn runtime_for_platforms() {
     assert_eq!(mac.platform, "macos-aarch64");
     assert_eq!(mac.archive, ArchiveKind::TarGz);
     assert_eq!(mac.variant, "metal");
+    let mac_x64 = catalog::runtime_for(&c, "macos", "x86_64").expect("macOS x64 runtime");
+    assert_eq!(mac_x64.platform, "macos-x86_64");
+    assert_eq!(mac_x64.archive, ArchiveKind::TarGz);
     let win = catalog::runtime_for(&c, "windows", "x86_64").expect("Windows x64 runtime");
     assert_eq!(win.platform, "windows-x86_64");
     assert_eq!(win.archive, ArchiveKind::Zip);
-    assert!(catalog::runtime_for(&c, "macos", "x86_64").is_none());
-    assert!(catalog::runtime_for(&c, "linux", "x86_64").is_none());
-    assert!(catalog::runtime_for(&c, "windows", "aarch64").is_none());
+    let win_arm = catalog::runtime_for(&c, "windows", "aarch64").expect("Windows arm64 runtime");
+    assert_eq!(win_arm.platform, "windows-aarch64");
+    assert_eq!(win_arm.archive, ArchiveKind::Zip);
+    let lin_x64 = catalog::runtime_for(&c, "linux", "x86_64").expect("Linux x64 runtime");
+    assert_eq!(lin_x64.platform, "linux-x86_64");
+    assert_eq!(lin_x64.archive, ArchiveKind::TarGz);
+    let lin_arm = catalog::runtime_for(&c, "linux", "aarch64").expect("Linux arm64 runtime");
+    assert_eq!(lin_arm.platform, "linux-aarch64");
+    assert_eq!(lin_arm.archive, ArchiveKind::TarGz);
+    assert!(catalog::runtime_for(&c, "freebsd", "x86_64").is_none());
     assert!(catalog::runtime_for(&c, "", "").is_none());
 }
 
@@ -1099,13 +1122,13 @@ fn support_unsupported_platform_first() {
     let s = catalog::support(
         model(&c, Q8),
         &ceil(0.0, 1, false, 0.0, CeilingMode::Eco),
-        &linux16(),
+        &unsupported_device(),
     );
     assert_eq!(
         reason(&s),
         "Paper Intelligence isn't available on this platform yet."
     );
-    let s = catalog::support(model(&c, Q15), &mac16_balanced(), &linux16());
+    let s = catalog::support(model(&c, Q15), &mac16_balanced(), &unsupported_device());
     assert_eq!(
         reason(&s),
         "Paper Intelligence isn't available on this platform yet."
@@ -1289,7 +1312,7 @@ fn card<'a>(l: &'a ModelList, id: &str) -> &'a ModelCard {
 fn model_list_order_generators_by_params_then_embedders() {
     let c = cat();
     let l = catalog::model_list(&c, &mac16_balanced(), &mac16(), &[], false, None);
-    assert_eq!(ids(&l), vec![Q15, Q17, Q4, Q8, EMB]);
+    assert_eq!(ids(&l), vec![Q15, Q17, Q4, Q8, Q14, EMB]);
     assert_eq!(l.catalog_version, c.catalog_version);
     assert_eq!(l.device_class, DeviceClass::AppleSilicon);
     for card in &l.models {
@@ -1320,7 +1343,7 @@ fn model_list_order_is_by_params_not_catalog_order() {
     let mut c = cat();
     c.models.reverse();
     let l = catalog::model_list(&c, &mac16_balanced(), &mac16(), &[], false, None);
-    assert_eq!(ids(&l), vec![Q15, Q17, Q4, Q8, EMB]);
+    assert_eq!(ids(&l), vec![Q15, Q17, Q4, Q8, Q14, EMB]);
 }
 
 #[test]
@@ -1367,10 +1390,100 @@ fn model_list_recommended_none_when_nothing_fits() {
     assert_eq!(l.recommended_id, None);
     assert!(card(&l, EMB).support.supported);
     // Unsupported platform: nothing fits.
-    let l = catalog::model_list(&c, &mac16_balanced(), &linux16(), &[], false, None);
+    let l = catalog::model_list(&c, &mac16_balanced(), &unsupported_device(), &[], false, None);
     assert_eq!(l.recommended_id, None);
     assert_eq!(l.device_class, DeviceClass::Unsupported);
     assert!(l.models.iter().all(|m| !m.support.supported));
+}
+
+#[test]
+fn model_list_recommends_proper_llm_per_hardware() {
+    let c = cat();
+
+    // High-end Windows workstation (32 GB RAM, 12 cores, RTX 5070 11.7 GB DXGI VRAM).
+    let win_rtx5070 = profile(
+        "windows",
+        "x86_64",
+        31.1,
+        12,
+        GpuInfo {
+            kind: GpuKind::Discrete,
+            name: Some("NVIDIA GeForce RTX 5070".into()),
+            vram_gb: Some(11.7),
+        },
+        113.0,
+        DeviceClass::WindowsGpu,
+    );
+    let bal = ceiling::propose(&win_rtx5070, CeilingMode::Balanced).ceiling;
+    let perf = ceiling::propose(&win_rtx5070, CeilingMode::Performance).ceiling;
+    let eco = ceiling::propose(&win_rtx5070, CeilingMode::Eco).ceiling;
+    assert_eq!(
+        catalog::model_list(&c, &bal, &win_rtx5070, &[], false, None).recommended_id.as_deref(),
+        Some(Q8),
+        "Balanced on 12 GB VRAM recommends 8B (14B exceeds 8 GB disk cap)"
+    );
+    assert_eq!(
+        catalog::model_list(&c, &perf, &win_rtx5070, &[], false, None).recommended_id.as_deref(),
+        Some(Q14),
+        "Performance on 12 GB VRAM + 32 GB RAM recommends 14B"
+    );
+    let eco_list = catalog::model_list(&c, &eco, &win_rtx5070, &[], false, None);
+    assert_eq!(eco_list.recommended_id.as_deref(), Some(Q4), "Eco CPU on 12-core AVX2 recommends 4B");
+    assert_eq!(
+        card(&eco_list, Q4).speed,
+        Some(SpeedEstimate { min_tps: 5.0, max_tps: 12.0, measured: false }),
+        "Eco mode (gpu=false) shows CPU speed estimates, not GPU speeds"
+    );
+
+    // 16 GB Windows + 8 GB discrete GPU recommends 8B in Balanced.
+    let bal_gpu16 = ceiling::propose(&win_gpu16(), CeilingMode::Balanced).ceiling;
+    assert_eq!(
+        catalog::model_list(&c, &bal_gpu16, &win_gpu16(), &[], false, None).recommended_id.as_deref(),
+        Some(Q8)
+    );
+
+    // 16 GB Windows + 4 GB discrete GPU (GTX 1650) recommends 4B so it fits inside VRAM.
+    let win_4gb_gpu = profile(
+        "windows",
+        "x86_64",
+        16.0,
+        8,
+        discrete(Some(4.0)),
+        100.0,
+        DeviceClass::WindowsGpu,
+    );
+    let bal_4 = ceiling::propose(&win_4gb_gpu, CeilingMode::Balanced).ceiling;
+    assert_eq!(
+        catalog::model_list(&c, &bal_4, &win_4gb_gpu, &[], false, None).recommended_id.as_deref(),
+        Some(Q4)
+    );
+
+    // 16 GB Windows 4-core CPU-only recommends compact 1.7B for snappy CPU speed.
+    let bal_cpu4 = ceiling::propose(&win_cpu16(), CeilingMode::Balanced).ceiling;
+    assert_eq!(
+        catalog::model_list(&c, &bal_cpu4, &win_cpu16(), &[], false, None).recommended_id.as_deref(),
+        Some(Q17)
+    );
+
+    // 16 GB Windows 8-core AVX2 CPU-only recommends 4B.
+    let win_cpu8 = profile("windows", "x86_64", 16.0, 8, no_gpu(), 100.0, DeviceClass::WindowsCpu);
+    let bal_cpu8 = ceiling::propose(&win_cpu8, CeilingMode::Balanced).ceiling;
+    assert_eq!(
+        catalog::model_list(&c, &bal_cpu8, &win_cpu8, &[], false, None).recommended_id.as_deref(),
+        Some(Q4)
+    );
+
+    // 32 GB Apple Silicon Mac: Balanced recommends 8B, Performance recommends 14B.
+    let mac32_bal = ceiling::propose(&mac32(), CeilingMode::Balanced).ceiling;
+    let mac32_perf = ceiling::propose(&mac32(), CeilingMode::Performance).ceiling;
+    assert_eq!(
+        catalog::model_list(&c, &mac32_bal, &mac32(), &[], false, None).recommended_id.as_deref(),
+        Some(Q8)
+    );
+    assert_eq!(
+        catalog::model_list(&c, &mac32_perf, &mac32(), &[], false, None).recommended_id.as_deref(),
+        Some(Q14)
+    );
 }
 
 #[test]
@@ -1499,7 +1612,7 @@ fn model_list_speed_ranges_per_device_class() {
         })
     );
 
-    let l = catalog::model_list(&c, &mac16_balanced(), &linux16(), &[], false, None);
+    let l = catalog::model_list(&c, &mac16_balanced(), &unsupported_device(), &[], false, None);
     assert!(
         l.models.iter().all(|m| m.speed.is_none()),
         "unsupported class has no estimates"
@@ -1587,7 +1700,7 @@ fn next_smaller_supported_skips_unsupported_and_never_returns_embedder() {
         None
     );
     assert_eq!(
-        catalog::next_smaller_supported(&c, Q8, &mac16_balanced(), &linux16()),
+        catalog::next_smaller_supported(&c, Q8, &mac16_balanced(), &unsupported_device()),
         None
     );
 }
@@ -2502,10 +2615,13 @@ fn merged_from_ui_keeps_owned_fields() {
 fn platform_supported_from_os_arch_only() {
     let c = cat();
     assert!(service::platform_supported(&c, "macos", "aarch64"));
+    assert!(service::platform_supported(&c, "macos", "x86_64"), "Intel Mac");
     assert!(service::platform_supported(&c, "windows", "x86_64"));
-    assert!(!service::platform_supported(&c, "macos", "x86_64"), "Intel Mac");
-    assert!(!service::platform_supported(&c, "windows", "aarch64"), "Windows ARM");
-    assert!(!service::platform_supported(&c, "linux", "x86_64"));
+    assert!(service::platform_supported(&c, "windows", "aarch64"), "Windows ARM");
+    assert!(service::platform_supported(&c, "linux", "x86_64"));
+    assert!(service::platform_supported(&c, "linux", "aarch64"));
+    assert!(!service::platform_supported(&c, "freebsd", "x86_64"));
+    assert!(!service::platform_supported(&c, "windows", "x86"));
 }
 
 #[test]
@@ -2547,4 +2663,91 @@ fn enable_keeps_setup_models_and_calibration() {
     service::apply_enable(&mut pi);
     assert!(pi.enabled);
     assert_eq!(pi, full_pi(), "only `enabled` changes");
+}
+
+#[test]
+fn propose_mac_intel_with_discrete_gpu_stays_cpu_only() {
+    let intel_mbp = profile(
+        "macos",
+        "x86_64",
+        16.0,
+        8,
+        discrete(Some(8.0)),
+        100.0,
+        DeviceClass::MacIntel,
+    );
+    for m in [CeilingMode::Eco, CeilingMode::Balanced, CeilingMode::Performance] {
+        assert!(!ceiling::propose(&intel_mbp, m).ceiling.gpu, "{m:?}");
+    }
+}
+
+#[test]
+fn plan_for_device_optimizes_vram_threads_and_platform() {
+    let c = cat();
+
+    // 12 GB VRAM RTX 5070 + 32 GB RAM running 14B in Performance: full GPU offload, threads capped at 8.
+    let rtx5070 = profile(
+        "windows",
+        "x86_64",
+        31.1,
+        12,
+        discrete(Some(11.7)),
+        113.0,
+        DeviceClass::WindowsGpu,
+    );
+    let perf = ceiling::propose(&rtx5070, CeilingMode::Performance).ceiling;
+    let p14 = runtime::plan_for_device(model(&c, Q14), &perf, &rtx5070);
+    assert_eq!(p14.gpu_layers, 999);
+    assert_eq!(p14.threads, 8);
+    assert!(p14.threads <= perf.threads);
+
+    // 4 GB VRAM GTX 1650 manually running 8B (6 GB RAM req): safe partial offload instead of 999.
+    let gtx1650 = profile(
+        "windows",
+        "x86_64",
+        16.0,
+        8,
+        discrete(Some(4.0)),
+        100.0,
+        DeviceClass::WindowsGpu,
+    );
+    let bal = ceiling::propose(&gtx1650, CeilingMode::Balanced).ceiling;
+    let p8 = runtime::plan_for_device(model(&c, Q8), &bal, &gtx1650);
+    assert!((1..=36).contains(&p8.gpu_layers), "partial offload: {}", p8.gpu_layers);
+
+    // Tiny 1.5 GB discrete GPU running 8B: falls back to CPU-only (0 layers).
+    let tiny_gpu = profile(
+        "windows",
+        "x86_64",
+        16.0,
+        8,
+        discrete(Some(1.5)),
+        100.0,
+        DeviceClass::WindowsGpu,
+    );
+    assert_eq!(runtime::plan_for_device(model(&c, Q8), &bal, &tiny_gpu).gpu_layers, 0);
+
+    // Intel Mac always stays CPU-only.
+    let intel_mac = profile("macos", "x86_64", 16.0, 8, discrete(Some(8.0)), 100.0, DeviceClass::MacIntel);
+    assert_eq!(runtime::plan_for_device(model(&c, Q4), &bal, &intel_mac).gpu_layers, 0);
+
+    // 32-core CPU workstation caps CPU threads at 16 to avoid memory-bandwidth contention.
+    let cpu32 = profile("windows", "x86_64", 64.0, 32, no_gpu(), 500.0, DeviceClass::WindowsCpu);
+    let perf32 = ceiling::propose(&cpu32, CeilingMode::Performance).ceiling;
+    let p_cpu = runtime::plan_for_device(model(&c, Q4), &perf32, &cpu32);
+    assert_eq!(p_cpu.gpu_layers, 0);
+    assert_eq!(p_cpu.threads, 16);
+}
+
+#[test]
+fn transient_download_error_classification() {
+    assert!(service::is_transient_download_error("The download of model.gguf was interrupted (reset)."));
+    assert!(service::is_transient_download_error("The download of model.gguf ended early."));
+    assert!(service::is_transient_download_error("Couldn't reach the download server for x: timeout"));
+    assert!(service::is_transient_download_error("Download of x failed (HTTP 503)."));
+    assert!(service::is_transient_download_error("Download of x failed (HTTP 429)."));
+    assert!(!service::is_transient_download_error("cancelled"));
+    assert!(!service::is_transient_download_error("x failed its integrity check (SHA-256 mismatch)"));
+    assert!(!service::is_transient_download_error("Not enough free disk space for x"));
+    assert!(!service::is_transient_download_error("Download of x failed (HTTP 404)."));
 }

@@ -57,6 +57,51 @@ pub fn plan(model: &CatalogModel, ceiling: &Ceiling) -> RuntimePlan {
     }
 }
 
+/// Hardware-aware runtime plan derived from `plan(model, ceiling)` and `profile`:
+/// - Never exceeds `ceiling.threads` or enables GPU when `ceiling.gpu` is false.
+/// - On discrete GPUs with known VRAM smaller than the model, computes a safe partial
+///   layer offload instead of blindly requesting 999 layers (preventing Vulkan OOM / paging).
+/// - On Intel Macs (CPU-only runtime), always uses `gpu_layers = 0`.
+/// - Caps worker threads at 8 when GPU-offloaded and 16 on CPU to avoid contention and
+///   memory-bandwidth saturation on high-core-count workstations.
+pub fn plan_for_device(model: &CatalogModel, ceiling: &Ceiling, profile: &DeviceProfile) -> RuntimePlan {
+    let mut p = plan(model, ceiling);
+    if !ceiling.gpu || profile.device_class == DeviceClass::MacIntel {
+        p.gpu_layers = 0;
+        p.threads = p.threads.clamp(1, 16);
+        return p;
+    }
+    match profile.gpu.kind {
+        GpuKind::AppleMetal => {
+            p.gpu_layers = 999;
+            p.threads = p.threads.clamp(1, 8);
+        }
+        GpuKind::Discrete => {
+            if let Some(vram) = profile.gpu.vram_gb.filter(|v| *v > 0.0 && v.is_finite()) {
+                if model.requirements.ram_gb <= vram * 0.95 {
+                    p.gpu_layers = 999;
+                    p.threads = p.threads.clamp(1, 8);
+                } else if vram < 2.0 {
+                    p.gpu_layers = 0;
+                    p.threads = p.threads.clamp(1, 16);
+                } else {
+                    let frac = (vram * 0.80 / model.requirements.ram_gb).clamp(0.0, 1.0);
+                    p.gpu_layers = (frac * 32.0).floor().clamp(1.0, 36.0) as u32;
+                    p.threads = p.threads.clamp(1, 12);
+                }
+            } else {
+                p.gpu_layers = 999;
+                p.threads = p.threads.clamp(1, 8);
+            }
+        }
+        _ => {
+            p.gpu_layers = 0;
+            p.threads = p.threads.clamp(1, 16);
+        }
+    }
+    p
+}
+
 /// Command-line args for llama-server from a plan:
 /// ["--model", <path>, "--host", "127.0.0.1", "--port", <port>, "--ctx-size", N,
 ///  "--threads", N, "--n-gpu-layers", N, "--batch-size", N, "--parallel", "1",

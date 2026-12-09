@@ -9,13 +9,18 @@ use std::time::{Duration, Instant};
 /// Minimum interval between two `on_progress` calls (~10×/s).
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 
+fn is_loopback_http(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.starts_with("http://127.0.0.1:") || lower.starts_with("http://localhost:")
+}
+
 /// Only https. Unit tests (cfg(test)) may also use a plain-http loopback stub server.
 fn url_allowed(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
     if lower.starts_with("https://") {
         return true;
     }
-    cfg!(test) && (lower.starts_with("http://127.0.0.1:") || lower.starts_with("http://localhost:"))
+    cfg!(test) && is_loopback_http(url)
 }
 
 fn part_path(dest: &Path) -> PathBuf {
@@ -30,7 +35,7 @@ fn file_label(dest: &Path) -> String {
         .unwrap_or_else(|| "the file".into())
 }
 
-fn client() -> AppResult<reqwest::Client> {
+fn client(url: &str) -> AppResult<reqwest::Client> {
     let policy = reqwest::redirect::Policy::custom(|attempt| {
         if attempt.previous().len() >= 10 {
             attempt.error("too many redirects")
@@ -40,12 +45,15 @@ fn client() -> AppResult<reqwest::Client> {
             attempt.error("the download was redirected to an insecure (non-https) address")
         }
     });
-    Ok(reqwest::Client::builder()
+    let mut builder = reqwest::Client::builder()
         .user_agent(concat!("PreReviseResearch/", env!("CARGO_PKG_VERSION")))
         .redirect(policy)
         .connect_timeout(Duration::from_secs(30))
-        .read_timeout(Duration::from_secs(60))
-        .build()?)
+        .read_timeout(Duration::from_secs(60));
+    if cfg!(test) && is_loopback_http(url) {
+        builder = builder.no_proxy();
+    }
+    Ok(builder.build()?)
 }
 
 /// Start offset from a `Content-Range: bytes <start>-<end>/<total>` header.
@@ -151,7 +159,7 @@ pub async fn download_file(
         }
     }
 
-    let client = client()?;
+    let client = client(url)?;
     let mut req = client.get(url);
     if existing > 0 {
         req = req.header(reqwest::header::RANGE, format!("bytes={existing}-"));
@@ -335,6 +343,8 @@ pub fn extract(archive: &Path, kind: ArchiveKind, dest_dir: &Path) -> AppResult<
             // false ⇒ tar applies `mode & 0o777`: no setuid/setgid/sticky bits from the archive.
             ar.set_preserve_permissions(false);
             ar.set_overwrite(true);
+            #[cfg(windows)]
+            let mut deferred_links: Vec<(PathBuf, PathBuf)> = Vec::new();
             for entry in ar.entries()? {
                 let mut entry = entry?;
                 let rel = entry.path()?.into_owned();
@@ -343,22 +353,46 @@ pub fn extract(archive: &Path, kind: ArchiveKind, dest_dir: &Path) -> AppResult<
                     return Err(unsafe_entry(&name));
                 }
                 let et = entry.header().entry_type();
+                let mut symlink_target: Option<PathBuf> = None;
                 if et.is_symlink() {
                     let target = entry.link_name()?.ok_or_else(|| unsafe_entry(&name))?;
                     if !symlink_is_sibling(&target) {
                         return Err(unsafe_entry(&name));
                     }
+                    symlink_target = Some(target.into_owned());
                 } else if et.is_hard_link() {
                     let target = entry.link_name()?.ok_or_else(|| unsafe_entry(&name))?;
                     if !is_safe_relative(&target) {
                         return Err(unsafe_entry(&name));
                     }
                 }
-                if !entry.unpack_in(dest_dir)? {
-                    return Err(unsafe_entry(&name));
+                match entry.unpack_in(dest_dir) {
+                    Ok(true) => {}
+                    Ok(false) => return Err(unsafe_entry(&name)),
+                    #[cfg(windows)]
+                    Err(_) if symlink_target.is_some() => {
+                        // Non-admin Windows accounts lack SeCreateSymbolicLinkPrivilege (os error 1314);
+                        // materialize validated sibling links as file copies after unpacking.
+                        if let Some(target) = symlink_target {
+                            deferred_links.push((rel.clone(), target));
+                        }
+                    }
+                    Err(e) => return Err(e.into()),
                 }
+                #[cfg(not(windows))]
+                let _ = symlink_target;
                 if is_server_binary(&rel) && et.is_file() {
                     servers.push(dest_dir.join(&rel));
+                }
+            }
+            #[cfg(windows)]
+            for (rel, target) in deferred_links {
+                let link_path = dest_dir.join(&rel);
+                if let Some(parent) = link_path.parent() {
+                    let src = parent.join(&target);
+                    if src.is_file() {
+                        std::fs::copy(&src, &link_path)?;
+                    }
                 }
             }
         }

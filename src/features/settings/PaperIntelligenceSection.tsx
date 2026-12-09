@@ -58,8 +58,7 @@ import type {
   SafeModeReason,
 } from "@/lib/types";
 
-const UNSUPPORTED_TEXT =
-  "Not available on this platform yet (needs an Apple Silicon Mac or 64-bit Windows).";
+const UNSUPPORTED_TEXT = "Not available on this platform yet.";
 const ABOVE_MAX_TEXT = "Above the maximum chosen at setup — re-run setup to raise it";
 
 const WIZARD_STEPS: { step: WizardStep; label: string }[] = [
@@ -140,6 +139,7 @@ export function PaperIntelligenceSection() {
     !!status && (step === "model" || step === "ready" || step === "safeMode" || step === "done"),
   );
   const proposalsWanted =
+    (step === "analyze" && !!profile) ||
     step === "ceiling" ||
     step === "ready" ||
     (step === "safeMode" && status?.safeModeReason === "modelExceedsCeiling");
@@ -581,7 +581,7 @@ function OffView({ onEnable }: { onEnable: () => void }) {
       <p className="text-muted">
         Ask questions about a paper or your draft and get answers with exact quotes, or no answer
         when it isn't sure. Runs entirely on this computer; nothing is sent anywhere. Needs a
-        one-time download of about 2–5 GB.
+        one-time download (typically 1.5–9 GB depending on the model).
       </p>
       <Button size="sm" variant="primary" onClick={onEnable}>
         <Power size={13} /> Enable
@@ -691,13 +691,19 @@ function AnalyzeStep({
         <Spec
           label="Processor"
           value={`${profile.cpuBrand} · ${profile.physicalCores} cores (${profile.logicalCores} threads)${
-            profile.arch === "x86_64" || profile.arch === "x86-64" ? (profile.avx2 ? " · AVX2" : " · no AVX2") : ""
+            profile.arch === "x86_64" || profile.arch === "x86-64"
+              ? profile.avx2
+                ? " · AVX2"
+                : " · no AVX2"
+              : profile.arch === "aarch64"
+                ? " · ARM64"
+                : ""
           }`}
         />
         <Spec
           label="Graphics"
           value={`${GPU_LABEL[gpu.kind]}${gpu.name ? ` · ${gpu.name}` : ""}${
-            gpu.vramGb != null ? ` · ${formatGb(gpu.vramGb)} free` : ""
+            gpu.vramGb != null ? ` · ${formatGb(gpu.vramGb)} VRAM` : ""
           }`}
         />
         <Spec label="Free disk" value={formatGb(profile.freeDiskGb)} />
@@ -708,6 +714,11 @@ function AnalyzeStep({
           }
         />
       </dl>
+      {profile.onBattery === true && (
+        <p className="text-[11.5px] text-muted">
+          Running on battery. Plugging in is recommended during downloads and speed calibration.
+        </p>
+      )}
       <Button size="sm" variant="primary" onClick={onContinue} autoFocus>
         Continue
       </Button>

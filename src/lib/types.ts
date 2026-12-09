@@ -739,7 +739,14 @@ export interface GpuInfo {
   vramGb: number | null;
 }
 
-export type DeviceClass = "appleSilicon" | "windowsGpu" | "windowsCpu" | "unsupported";
+export type DeviceClass =
+  | "appleSilicon"
+  | "macIntel"
+  | "windowsGpu"
+  | "windowsCpu"
+  | "linuxGpu"
+  | "linuxCpu"
+  | "unsupported";
 
 export interface DeviceProfile {
   os: string;

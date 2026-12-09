@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "2026.12.09-1",
+  "catalogVersion": "2026.12.09-2",
   "defaultEmbedderId": "nomic-embed-text-v1.5-q8",
   "qualityRubric": {
     "sizeThresholdsB": [2.0, 5.0, 12.0],
@@ -28,6 +28,18 @@
       "officialSource": "https://github.com/ggml-org/llama.cpp/releases/tag/b13090"
     },
     {
+      "id": "llama-b13090-macos-x64",
+      "platform": "macos-x86_64",
+      "variant": "cpu",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13090/llama-b13090-bin-macos-x64.tar.gz",
+      "sizeBytes": 12819468,
+      "sha256": "54ddf5fdd8b3567c5c8b1252950d263b1851d9b80c5748ccc2f1f3b5be5d5bdc",
+      "archive": "tarGz",
+      "serverRelPath": "llama-b13090/llama-server",
+      "license": "MIT",
+      "officialSource": "https://github.com/ggml-org/llama.cpp/releases/tag/b13090"
+    },
+    {
       "id": "llama-b13090-win-vulkan-x64",
       "platform": "windows-x86_64",
       "variant": "vulkan",
@@ -36,6 +48,42 @@
       "sha256": "1155eae8ce80f4840f8584a92593c4427110a5443eefc215becef851eb88ce1c",
       "archive": "zip",
       "serverRelPath": "llama-server.exe",
+      "license": "MIT",
+      "officialSource": "https://github.com/ggml-org/llama.cpp/releases/tag/b13090"
+    },
+    {
+      "id": "llama-b13090-win-vulkan-arm64",
+      "platform": "windows-aarch64",
+      "variant": "vulkan",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13090/llama-b13090-bin-win-vulkan-arm64.zip",
+      "sizeBytes": 26212367,
+      "sha256": "8aef21301d5dda360dd266b6ad5167d856730026160ebde28df097ba93363e2c",
+      "archive": "zip",
+      "serverRelPath": "llama-server.exe",
+      "license": "MIT",
+      "officialSource": "https://github.com/ggml-org/llama.cpp/releases/tag/b13090"
+    },
+    {
+      "id": "llama-b13090-ubuntu-vulkan-x64",
+      "platform": "linux-x86_64",
+      "variant": "vulkan",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13090/llama-b13090-bin-ubuntu-vulkan-x64.tar.gz",
+      "sizeBytes": 36647795,
+      "sha256": "6158fcc975d057335f77b4eeb010095550708d2bd94c1cae57e7b6ea67fcc902",
+      "archive": "tarGz",
+      "serverRelPath": "llama-b13090/llama-server",
+      "license": "MIT",
+      "officialSource": "https://github.com/ggml-org/llama.cpp/releases/tag/b13090"
+    },
+    {
+      "id": "llama-b13090-ubuntu-vulkan-arm64",
+      "platform": "linux-aarch64",
+      "variant": "vulkan",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13090/llama-b13090-bin-ubuntu-vulkan-arm64.tar.gz",
+      "sizeBytes": 29399998,
+      "sha256": "1d5e34afa189df367ed75ba188eb302d450a9864b796a59320ea090ece958d3a",
+      "archive": "tarGz",
+      "serverRelPath": "llama-b13090/llama-server",
       "license": "MIT",
       "officialSource": "https://github.com/ggml-org/llama.cpp/releases/tag/b13090"
     }
@@ -173,6 +221,40 @@
         "windowsCpu": { "minTps": 2, "maxTps": 6 }
       },
       "confidenceThresholds": { "retrievalMin": 0.35, "answerMin": 0.7 },
+      "maxContext": 32768,
+      "indexSecondsEstimate": null,
+      "recommended": false
+    },
+    {
+      "id": "qwen3-14b-q4km",
+      "name": "Qwen3 14B",
+      "role": "generator",
+      "capabilities": ["text"],
+      "files": [
+        {
+          "url": "https://huggingface.co/Qwen/Qwen3-14B-GGUF/resolve/530227a7d994db8eca5ab5ced2fb692b614357fd/Qwen3-14B-Q4_K_M.gguf",
+          "fileName": "Qwen3-14B-Q4_K_M.gguf",
+          "sizeBytes": 9001752960,
+          "sha256": "500a8806e85ee9c83f3ae08420295592451379b4f8cf2d0f41c15dffeb6b81f0"
+        }
+      ],
+      "officialSource": "https://huggingface.co/Qwen/Qwen3-14B-GGUF",
+      "license": "Apache-2.0",
+      "requirements": { "ramGb": 10.5, "vramGb": null, "diskGb": 9.5 },
+      "quality": {
+        "paramsB": 14.8,
+        "quant": "Q4_K_M",
+        "benchmarkScore": null,
+        "sources": [
+          { "name": "Qwen3 technical report", "url": "https://arxiv.org/abs/2505.09388", "date": "2025-05-14" }
+        ]
+      },
+      "speedEstimates": {
+        "appleSilicon": { "minTps": 8, "maxTps": 18 },
+        "windowsGpu": { "minTps": 12, "maxTps": 35 },
+        "windowsCpu": { "minTps": 1, "maxTps": 3 }
+      },
+      "confidenceThresholds": { "retrievalMin": 0.35, "answerMin": 0.68 },
       "maxContext": 32768,
       "indexSecondsEstimate": null,
       "recommended": false

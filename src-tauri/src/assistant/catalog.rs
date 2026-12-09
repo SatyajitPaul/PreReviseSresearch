@@ -77,13 +77,89 @@ fn missing_bytes(m: &CatalogModel, installed_files: &[String]) -> u64 {
         .sum()
 }
 
-fn range_for(s: &SpeedEstimates, class: DeviceClass) -> Option<&SpeedRange> {
+fn range_for(s: &SpeedEstimates, class: DeviceClass, gpu_enabled: bool) -> Option<&SpeedRange> {
     match class {
         DeviceClass::AppleSilicon => s.apple_silicon.as_ref(),
-        DeviceClass::WindowsGpu => s.windows_gpu.as_ref(),
-        DeviceClass::WindowsCpu => s.windows_cpu.as_ref(),
+        DeviceClass::WindowsGpu | DeviceClass::LinuxGpu => {
+            if gpu_enabled {
+                s.windows_gpu.as_ref()
+            } else {
+                s.windows_cpu.as_ref()
+            }
+        }
+        DeviceClass::WindowsCpu | DeviceClass::LinuxCpu | DeviceClass::MacIntel => {
+            s.windows_cpu.as_ref()
+        }
         DeviceClass::Unsupported => None,
     }
+}
+
+fn largest_by_params<'a>(models: impl Iterator<Item = &'a CatalogModel>) -> Option<&'a CatalogModel> {
+    models.max_by(|a, b| a.quality.params_b.total_cmp(&b.quality.params_b))
+}
+
+/// Choose the best supported generator for this device and ceiling:
+/// - Discrete GPU (with `ceiling.gpu` enabled and known VRAM): largest supported generator whose
+///   memory footprint fits comfortably inside VRAM (`ram_gb <= vram_gb * 0.95`).
+/// - Apple Silicon (Metal enabled): largest supported generator leaving at least 2 GB of RAM
+///   headroom inside the ceiling, falling back to the largest supported generator.
+/// - CPU-only (`!ceiling.gpu` — integrated GPU, CPU-only desktops/laptops, Intel Mac, Eco mode):
+///   largest supported generator that stays responsive on CPU (`min_tps >= 5` on >=6-core
+///   AVX2/ARM64 machines with >=3 threads, else `min_tps >= 8`).
+fn recommend_generator<'a>(
+    supported: &[&'a CatalogModel],
+    ceiling: &Ceiling,
+    profile: &DeviceProfile,
+) -> Option<&'a CatalogModel> {
+    if supported.is_empty() {
+        return None;
+    }
+
+    if ceiling.gpu && profile.gpu.kind == GpuKind::Discrete {
+        if let Some(vram) = profile.gpu.vram_gb.filter(|v| *v > 0.0 && v.is_finite()) {
+            let vram_budget = vram * 0.95;
+            if let Some(best) = largest_by_params(
+                supported.iter().copied().filter(|m| m.requirements.ram_gb <= vram_budget),
+            ) {
+                return Some(best);
+            }
+            // Nothing fits cleanly in VRAM (e.g. a 2 GB GPU): pick the smallest supported model.
+            return supported
+                .iter()
+                .copied()
+                .min_by(|a, b| a.quality.params_b.total_cmp(&b.quality.params_b));
+        }
+        return supported
+            .iter()
+            .copied()
+            .find(|m| m.recommended)
+            .or_else(|| largest_by_params(supported.iter().copied()));
+    }
+
+    if ceiling.gpu && profile.gpu.kind == GpuKind::AppleMetal {
+        let comfortable = largest_by_params(
+            supported
+                .iter()
+                .copied()
+                .filter(|m| m.requirements.ram_gb <= ceiling.ram_gb - 2.0),
+        );
+        return comfortable.or_else(|| largest_by_params(supported.iter().copied()));
+    }
+
+    // CPU-only execution (Windows/Linux CPU or integrated GPU, Intel Mac, or Eco mode).
+    let strong_cpu = profile.physical_cores >= 6
+        && ceiling.threads >= 3
+        && (profile.avx2 || profile.arch == "aarch64");
+    let min_cpu_tps = if strong_cpu { 5.0 } else { 8.0 };
+    let fast_enough = largest_by_params(supported.iter().copied().filter(|m| {
+        m.speed_estimates
+            .windows_cpu
+            .as_ref()
+            .is_some_and(|r| r.min_tps >= min_cpu_tps)
+    }));
+    fast_enough
+        .or_else(|| supported.iter().copied().find(|m| m.recommended))
+        .or_else(|| largest_by_params(supported.iter().copied()))
 }
 
 /// Build the picker list (see `ModelList` docs for ordering and recommended_id).
@@ -130,16 +206,12 @@ pub fn model_list(
         })
         .collect();
 
-    let supported_gens = || {
-        supports
-            .iter()
-            .filter(|(m, s, _)| m.role == ModelRole::Generator && s.supported)
-            .map(|(m, _, _)| *m)
-    };
-    let recommended_id = supported_gens()
-        .find(|m| m.recommended)
-        .or_else(|| supported_gens().max_by(|a, b| a.quality.params_b.total_cmp(&b.quality.params_b)))
-        .map(|m| m.id.clone());
+    let supported_gens: Vec<&CatalogModel> = supports
+        .iter()
+        .filter(|(m, s, _)| m.role == ModelRole::Generator && s.supported)
+        .map(|(m, _, _)| *m)
+        .collect();
+    let recommended_id = recommend_generator(&supported_gens, ceiling, profile).map(|m| m.id.clone());
 
     let models = supports
         .into_iter()
@@ -154,7 +226,7 @@ pub fn model_list(
                     max_tps: cal.tokens_per_second,
                     measured: true,
                 }),
-                None => range_for(&m.speed_estimates, class).map(|r| SpeedEstimate {
+                None => range_for(&m.speed_estimates, class, ceiling.gpu).map(|r| SpeedEstimate {
                     min_tps: r.min_tps,
                     max_tps: r.max_tps,
                     measured: false,
@@ -176,7 +248,7 @@ pub fn model_list(
                 index_seconds_estimate: m
                     .index_seconds_estimate
                     .as_ref()
-                    .and_then(|s| range_for(s, class))
+                    .and_then(|s| range_for(s, class, ceiling.gpu))
                     .map(|r| r.max_tps),
                 support,
                 installed,

@@ -18,7 +18,10 @@ pub fn propose(profile: &DeviceProfile, mode: CeilingMode) -> CeilingProposal {
     let reserve_gb = (total * 0.25).max(3.0);
     let usable = (total - reserve_gb).max(0.0);
     let p = profile.physical_cores;
-    let strong_gpu = matches!(profile.gpu.kind, GpuKind::AppleMetal | GpuKind::Discrete);
+    let strong_gpu = match profile.device_class {
+        DeviceClass::MacIntel | DeviceClass::Unsupported => false,
+        _ => matches!(profile.gpu.kind, GpuKind::AppleMetal | GpuKind::Discrete),
+    };
     let (f, threads, gpu, cap) = match mode {
         CeilingMode::Eco => (0.4, (p / 4).max(1), false, 4.0),
         CeilingMode::Balanced => (0.65, (p / 2).max(1), strong_gpu, 8.0),

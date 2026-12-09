@@ -564,7 +564,16 @@ pub async fn start_download(app: &AppHandle, model_id: String) -> AppResult<Stri
     parts.extend(model_parts(&model, &installed));
 
     let total: u64 = parts.iter().map(|p| p.size).sum();
-    let needed_gb = total as f64 / DISK_BYTES_PER_GB;
+    let already_part: u64 = parts
+        .iter()
+        .map(|p| {
+            let mut name = p.dest.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+            name.push(".part");
+            let part = p.dest.with_file_name(name);
+            std::fs::metadata(&part).map(|m| m.len().min(p.size)).unwrap_or(0)
+        })
+        .sum();
+    let needed_gb = total.saturating_sub(already_part) as f64 / DISK_BYTES_PER_GB;
     if needed_gb > profile.free_disk_gb + 0.01 {
         return Err(AppError::msg(format!(
             "Not enough free disk space: needs about {} GB, {} GB is free.",
@@ -642,6 +651,25 @@ fn install_runtime(r: &CatalogRuntime, archive: &Path) -> AppResult<()> {
     Ok(())
 }
 
+/// Whether a download error is a transient network drop worth automatically resuming.
+pub(crate) fn is_transient_download_error(msg: &str) -> bool {
+    let lower = msg.to_ascii_lowercase();
+    if lower == "cancelled"
+        || lower.contains("integrity")
+        || lower.contains("not enough free disk")
+        || lower.contains("https://")
+        || lower.contains("larger than expected")
+    {
+        return false;
+    }
+    lower.contains("was interrupted")
+        || lower.contains("ended early")
+        || lower.contains("couldn't reach the download server")
+        || lower.contains("http 5")
+        || lower.contains("http 429")
+        || lower.contains("http 408")
+}
+
 async fn run_download(
     app: &AppHandle,
     job_id: &str,
@@ -651,6 +679,7 @@ async fn run_download(
     embedder: Option<&CatalogModel>,
     cancel: &AtomicBool,
 ) -> AppResult<()> {
+    const MAX_AUTO_RETRIES: u32 = 3;
     let runtime = rt(app);
     let n = parts.len();
     let mut base = 0u64;
@@ -668,7 +697,33 @@ async fn run_download(
                 emit_progress(app, &p);
             }
         };
-        download::download_file(&part.url, &part.dest, part.size, &part.sha256, cancel, &on_progress).await?;
+        let mut attempt = 0u32;
+        loop {
+            match download::download_file(&part.url, &part.dest, part.size, &part.sha256, cancel, &on_progress).await {
+                Ok(()) => break,
+                Err(e) => {
+                    let msg = e.to_string();
+                    if attempt < MAX_AUTO_RETRIES && !cancel.load(Ordering::Relaxed) && is_transient_download_error(&msg) {
+                        attempt += 1;
+                        let wait_secs = 1u64 << (attempt - 1); // 1s, 2s, 4s
+                        if let Some(p) = runtime.update_job(job_id, |p| {
+                            p.label = format!(
+                                "Connection interrupted — resuming {} (retry {attempt}/{MAX_AUTO_RETRIES})",
+                                part.name
+                            );
+                        }) {
+                            emit_progress(app, &p);
+                        }
+                        tokio::time::sleep(Duration::from_secs(wait_secs)).await;
+                        if cancel.load(Ordering::Relaxed) {
+                            return Err(AppError::msg("cancelled"));
+                        }
+                        continue;
+                    }
+                    return Err(e);
+                }
+            }
+        }
         if let PartKind::Runtime(r) = &part.kind {
             if let Some(p) = runtime.update_job(job_id, |p| p.label = "Installing the Paper Intelligence runtime".into()) {
                 emit_progress(app, &p);
@@ -743,7 +798,7 @@ pub async fn calibrate(app: &AppHandle, model_id: String) -> AppResult<Calibrati
         AppError::msg("The Paper Intelligence runtime isn't installed. Download a model to install it.")
     })?;
     let model_path = paths::models_dir().join(&model.files[0].file_name);
-    let plan = runtime::plan(&model, &ceiling);
+    let mut plan = runtime::plan_for_device(&model, &ceiling, &profile);
 
     let job_id = runtime.new_job_id("calibrate");
     let first = JobProgress {
@@ -762,7 +817,26 @@ pub async fn calibrate(app: &AppHandle, model_id: String) -> AppResult<Calibrati
     emit_progress(app, &first);
     let _ = emit_state(app).await;
 
-    let measured = calibrate::run(&server, &model_path, &plan, runtime.0.server.clone(), &cancel).await;
+    let mut used_cpu_fallback = false;
+    let mut measured = calibrate::run(&server, &model_path, &plan, runtime.0.server.clone(), &cancel).await;
+    if measured.is_err() && plan.gpu_layers > 0 && !cancel.load(Ordering::Relaxed) {
+        // GPU backend failed to initialize or ran out of VRAM (e.g. outdated Vulkan driver).
+        // Retry once on CPU so the feature stays usable on any PC.
+        let mut cpu_plan = plan.clone();
+        cpu_plan.gpu_layers = 0;
+        cpu_plan.threads = ceiling.threads.clamp(1, 16);
+        if let Some(p) = runtime.update_job(&job_id, |p| {
+            p.label = format!("Retrying {} on CPU", model.name);
+        }) {
+            emit_progress(app, &p);
+        }
+        let retry = calibrate::run(&server, &model_path, &cpu_plan, runtime.0.server.clone(), &cancel).await;
+        if retry.is_ok() {
+            plan = cpu_plan;
+            used_cpu_fallback = true;
+            measured = retry;
+        }
+    }
 
     let outcome: AppResult<CalibrationResult> = measured.and_then(|m| {
         let calibration = Calibration {
@@ -783,7 +857,14 @@ pub async fn calibrate(app: &AppHandle, model_id: String) -> AppResult<Calibrati
         };
         let tps = fmt_num(m.tokens_per_second);
         let mut message = if supported {
-            format!("{} answers at about {tps} tokens per second on this computer.", model.name)
+            if used_cpu_fallback {
+                format!(
+                    "{} answers at about {tps} tokens per second on this computer (using CPU fallback).",
+                    model.name
+                )
+            } else {
+                format!("{} answers at about {tps} tokens per second on this computer.", model.name)
+            }
         } else if !fast_enough {
             format!(
                 "{} is too slow on this computer ({tps} tokens per second; at least {} is needed).",

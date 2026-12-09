@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Time allowed for llama-server to load the model and answer `/health` with 200.
-pub const HEALTH_TIMEOUT: Duration = Duration::from_secs(60);
+/// Generous so cold loads of 5–9 GB models from slower disks do not time out falsely.
+pub const HEALTH_TIMEOUT: Duration = Duration::from_secs(120);
 /// Time allowed for the measured `/completion` request.
 pub const COMPLETION_TIMEOUT: Duration = Duration::from_secs(300);
 /// Tokens generated during the measurement.
@@ -132,20 +133,51 @@ pub async fn run(
     cmd.args(runtime::server_args(model_path, plan, port, &key, false))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     if let Some(dir) = server.parent() {
         cmd.current_dir(dir);
     }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        // CREATE_NO_WINDOW (0x0800_0000) | BELOW_NORMAL_PRIORITY_CLASS (0x0000_4000)
+        // keeps Windows UI and other apps responsive during loading and generation.
+        cmd.creation_flags(0x0800_0000 | 0x0000_4000);
     }
-    // TODO(Phase 4): put the server in a Windows Job Object (memory limit, kill-on-close,
-    // below-normal priority) and lower its priority / QoS on macOS (contract §5 layer 3).
-    let child = cmd
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        extern "C" {
+            fn setpriority(which: i32, who: u32, prio: i32) -> i32;
+        }
+        // Lower scheduling priority (nice +10) on macOS/Linux so UI and other apps stay smooth.
+        unsafe {
+            cmd.pre_exec(|| {
+                let _ = setpriority(0, 0, 10);
+                Ok(())
+            });
+        }
+    }
+    let mut child = cmd
         .spawn()
         .map_err(|e| AppError::msg(format!("Couldn't start the Paper Intelligence runtime: {e}")))?;
+    let stderr_tail: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
+    if let Some(stderr) = child.stderr.take() {
+        let tail = stderr_tail.clone();
+        std::thread::spawn(move || {
+            use std::io::{BufRead, BufReader};
+            let reader = BufReader::new(stderr);
+            for line in reader.lines().map_while(Result::ok) {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let mut g = tail.lock().unwrap_or_else(|e| e.into_inner());
+                g.clear();
+                g.extend(trimmed.chars().take(240));
+            }
+        });
+    }
     let pid = sysinfo::Pid::from_u32(child.id());
     let guard = ServerGuard::new(slot, child);
 
@@ -162,14 +194,16 @@ pub async fn run(
             return Err(cancelled());
         }
         if let Some(status) = guard.exited() {
+            let detail = stderr_tail.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let suffix = if detail.is_empty() { String::new() } else { format!(" ({detail})") };
             return Err(AppError::msg(format!(
-                "The Paper Intelligence runtime stopped while loading the model ({status}). \
+                "The Paper Intelligence runtime stopped while loading the model ({status}){suffix}. \
                  The model may not fit in memory with the current ceiling."
             )));
         }
         if started.elapsed() > HEALTH_TIMEOUT {
             return Err(AppError::msg(
-                "The model took longer than 60 seconds to load, so calibration was stopped.",
+                "The model took longer than 2 minutes to load, so calibration was stopped.",
             ));
         }
         let ok = client
@@ -193,6 +227,7 @@ pub async fn run(
     let body = serde_json::json!({
         "prompt": PROMPT,
         "n_predict": N_PREDICT,
+        "temperature": 0.0,
         "cache_prompt": false,
     });
     let request = long_client
@@ -212,8 +247,10 @@ pub async fn run(
                     return Err(cancelled());
                 }
                 if let Some(status) = guard.exited() {
+                    let detail = stderr_tail.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                    let suffix = if detail.is_empty() { String::new() } else { format!(" ({detail})") };
                     return Err(AppError::msg(format!(
-                        "The Paper Intelligence runtime stopped during calibration ({status}). \
+                        "The Paper Intelligence runtime stopped during calibration ({status}){suffix}. \
                          The model may not fit in memory with the current ceiling."
                     )));
                 }

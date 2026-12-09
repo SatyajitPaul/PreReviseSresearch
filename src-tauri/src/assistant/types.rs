@@ -104,9 +104,12 @@ pub struct GpuInfo {
 #[serde(rename_all = "camelCase")]
 pub enum DeviceClass {
     AppleSilicon,
+    MacIntel,
     WindowsGpu,
     WindowsCpu,
-    /// Any platform without a runtime in the catalog (Intel Mac, Windows ARM, Linux).
+    LinuxGpu,
+    LinuxCpu,
+    /// Any platform without a runtime in the catalog.
     Unsupported,
 }
 
