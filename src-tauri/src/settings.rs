@@ -86,6 +86,15 @@ fn path() -> PathBuf {
     )
 }
 
+/// Folder holding the isolated `settings.json` (Prod / Dev / Test / `PRR_CONFIG_DIR`).
+/// App-owned data that must follow the same isolation (e.g. Paper Intelligence models) lives here.
+pub fn config_dir() -> PathBuf {
+    path()
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(std::env::temp_dir)
+}
+
 fn load_from(p: &Path) -> Option<Settings> {
     fs::read_to_string(p)
         .ok()

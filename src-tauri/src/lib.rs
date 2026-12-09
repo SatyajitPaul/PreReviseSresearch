@@ -1,5 +1,6 @@
 mod ai_detector;
 mod assistant;
+mod assistant_commands;
 mod commands;
 mod db;
 mod error;
@@ -59,6 +60,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_notification::init())
         .manage(state)
+        .manage(assistant::service::AssistantRuntime::default())
         .invoke_handler(tauri::generate_handler![
             commands::get_settings,
             commands::save_settings,
@@ -190,12 +192,26 @@ pub fn run() {
             github_commands::github_diff_commits,
             github_commands::github_generate_revision_diff_pdf,
             github_commands::github_restore_commit,
+            // M10 Paper Intelligence (Phase 1: setup)
+            assistant_commands::assistant_get_status,
+            assistant_commands::assistant_profile_device,
+            assistant_commands::assistant_propose_ceiling,
+            assistant_commands::assistant_start_setup,
+            assistant_commands::assistant_list_models,
+            assistant_commands::assistant_download_model,
+            assistant_commands::assistant_cancel_job,
+            assistant_commands::assistant_calibrate,
+            assistant_commands::assistant_set_ceiling,
+            assistant_commands::assistant_reset_safe_defaults,
+            assistant_commands::assistant_disable,
+            assistant_commands::assistant_remove_data,
         ])
         .build(tauri::generate_context!())
         .expect("error while building PreReviseResearch");
 
     app.run(|handle, event| {
         if let RunEvent::Exit = event {
+            handle.state::<assistant::service::AssistantRuntime>().shutdown();
             let state = handle.state::<AppState>();
             let lib = state.library.lock().ok().and_then(|mut g| g.take());
             if let Some(lib) = lib {

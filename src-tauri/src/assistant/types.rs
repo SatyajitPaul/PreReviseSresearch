@@ -514,6 +514,7 @@ pub enum RemoveScope {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
+#[allow(dead_code)] // used from Phase 2
 pub enum ProviderKind {
     #[default]
     Local,
@@ -522,6 +523,7 @@ pub enum ProviderKind {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+#[allow(dead_code)] // used from Phase 2
 pub enum EvidenceKind {
     Sentence,
     Figure,
@@ -529,6 +531,7 @@ pub enum EvidenceKind {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[allow(dead_code)] // used from Phase 2
 pub struct Rect {
     pub x: f64,
     pub y: f64,
@@ -538,6 +541,7 @@ pub struct Rect {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[allow(dead_code)] // used from Phase 2
 pub struct Evidence {
     pub id: String,
     pub kind: EvidenceKind,
@@ -549,7 +553,8 @@ pub struct Evidence {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", tag = "kind")]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+#[allow(dead_code)] // used from Phase 2
 pub enum AskScope {
     Paper { item_id: i64 },
     Project { project_id: i64 },
@@ -558,6 +563,7 @@ pub enum AskScope {
 /// Self-contained: never file paths, the whole PDF or the project (§2.1 seam 2).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[allow(dead_code)] // used from Phase 2
 pub struct AnswerRequest {
     pub question: String,
     pub evidence: Vec<Evidence>,
@@ -567,6 +573,7 @@ pub struct AnswerRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[allow(dead_code)] // used from Phase 2
 pub struct Claim {
     pub text: String,
     pub evidence_ids: Vec<String>,
@@ -574,6 +581,7 @@ pub struct Claim {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+#[allow(dead_code)] // used from Phase 2
 pub enum AbstainReason {
     NotInDocument,
     LowConfidence,
@@ -583,6 +591,7 @@ pub enum AbstainReason {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[allow(dead_code)] // used from Phase 2
 pub struct AnswerResult {
     pub answerable: bool,
     pub claims: Vec<Claim>,
@@ -590,5 +599,6 @@ pub struct AnswerResult {
     pub abstained: bool,
     pub abstain_reason: Option<AbstainReason>,
     pub index_version: u32,
+    #[serde(default)]
     pub provider: ProviderKind,
 }

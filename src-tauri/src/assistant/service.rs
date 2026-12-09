@@ -1,0 +1,916 @@
+//! App-side orchestration for the assistant_* commands: runtime state (jobs, cached device
+//! profile, the llama-server slot), status derivation, download and calibration jobs.
+//!
+//! Locking rule: the settings mutex is only held for lock → clone/mutate+save → unlock, never
+//! across an await or slow I/O. The library mutex is never touched.
+use super::*;
+use crate::commands::AppState;
+use std::process::Child;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager};
+
+pub const EVENT_PROGRESS: &str = "assistant://progress";
+pub const EVENT_STATE: &str = "assistant://state";
+
+struct ActiveJob {
+    progress: JobProgress,
+    cancel: Arc<AtomicBool>,
+}
+
+#[derive(Default)]
+struct Shared {
+    job: Mutex<Option<ActiveJob>>,
+    profile: Mutex<Option<DeviceProfile>>,
+    server: Arc<Mutex<Option<Child>>>,
+    counter: AtomicU64,
+}
+
+/// Managed Tauri state (`app.manage(AssistantRuntime::default())`). Cheap to clone.
+#[derive(Clone, Default)]
+pub struct AssistantRuntime(Arc<Shared>);
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn join_err(e: impl std::fmt::Display) -> AppError {
+    AppError::msg(e.to_string())
+}
+
+impl AssistantRuntime {
+    /// Cancel any job and kill any llama-server (app exit, disable).
+    pub fn shutdown(&self) {
+        self.cancel_active();
+        calibrate::kill_slot(&self.0.server);
+    }
+
+    fn cancel_active(&self) {
+        if let Some(j) = lock(&self.0.job).as_ref() {
+            j.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    pub fn active_progress(&self) -> Option<JobProgress> {
+        lock(&self.0.job).as_ref().map(|j| j.progress.clone())
+    }
+
+    /// Cancel the job with this id (unknown ids are ignored: the job already ended).
+    pub fn cancel_job(&self, job_id: &str) {
+        if let Some(j) = lock(&self.0.job).as_ref().filter(|j| j.progress.job_id == job_id) {
+            j.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn new_job_id(&self, kind: &str) -> String {
+        let n = self.0.counter.fetch_add(1, Ordering::Relaxed);
+        let ms = chrono::Utc::now().timestamp_millis();
+        format!("{kind}-{ms}-{n}")
+    }
+
+    /// Register a job; Err if another one is running (returns the running job's progress).
+    fn begin_job(&self, progress: JobProgress) -> Result<Arc<AtomicBool>, JobProgress> {
+        let mut g = lock(&self.0.job);
+        if let Some(j) = g.as_ref() {
+            return Err(j.progress.clone());
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        *g = Some(ActiveJob { progress, cancel: cancel.clone() });
+        Ok(cancel)
+    }
+
+    fn update_job(&self, job_id: &str, f: impl FnOnce(&mut JobProgress)) -> Option<JobProgress> {
+        let mut g = lock(&self.0.job);
+        let j = g.as_mut().filter(|j| j.progress.job_id == job_id)?;
+        f(&mut j.progress);
+        Some(j.progress.clone())
+    }
+
+    fn end_job(&self, job_id: &str) {
+        let mut g = lock(&self.0.job);
+        if g.as_ref().is_some_and(|j| j.progress.job_id == job_id) {
+            *g = None;
+        }
+    }
+
+    /// Wait (bounded) for the active job to finish after cancelling it.
+    async fn cancel_and_wait(&self, max: Duration) {
+        self.cancel_active();
+        let start = std::time::Instant::now();
+        while lock(&self.0.job).is_some() && start.elapsed() < max {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    /// Cached device profile (probed once per app session).
+    pub async fn profile(&self) -> AppResult<DeviceProfile> {
+        if let Some(p) = lock(&self.0.profile).clone() {
+            return Ok(p);
+        }
+        self.fresh_profile().await
+    }
+
+    /// Re-probe the device and update the cache.
+    pub async fn fresh_profile(&self) -> AppResult<DeviceProfile> {
+        let p = tauri::async_runtime::spawn_blocking(device::profile_device)
+            .await
+            .map_err(join_err)?;
+        *lock(&self.0.profile) = Some(p.clone());
+        Ok(p)
+    }
+
+    /// Cached profile with the free-disk figure refreshed (downloads change it).
+    async fn profile_fresh_disk(&self) -> AppResult<DeviceProfile> {
+        let mut p = self.profile().await?;
+        let free = tauri::async_runtime::spawn_blocking(|| {
+            device::free_disk_bytes(&crate::settings::config_dir())
+        })
+        .await
+        .map_err(join_err)?;
+        if let Some(b) = free {
+            p.free_disk_gb = b as f64 / BYTES_PER_GB;
+            if let Some(c) = lock(&self.0.profile).as_mut() {
+                c.free_disk_gb = p.free_disk_gb;
+            }
+        }
+        Ok(p)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// settings helpers
+// ---------------------------------------------------------------------------
+
+fn pi_snapshot(app: &AppHandle) -> PaperIntelligenceSettings {
+    lock(&app.state::<AppState>().settings).paper_intelligence.clone()
+}
+
+fn update_pi<T>(app: &AppHandle, f: impl FnOnce(&mut PaperIntelligenceSettings) -> T) -> AppResult<T> {
+    let state = app.state::<AppState>();
+    let mut s = lock(&state.settings);
+    let out = f(&mut s.paper_intelligence);
+    s.save()?;
+    Ok(out)
+}
+
+fn rt(app: &AppHandle) -> AssistantRuntime {
+    app.state::<AssistantRuntime>().inner().clone()
+}
+
+// ---------------------------------------------------------------------------
+// installed files / runtime
+// ---------------------------------------------------------------------------
+
+/// Catalog file names present in models_dir with the expected size (they only get there
+/// through a verified rename, so size is enough here).
+pub fn installed_files(c: &Catalog) -> Vec<String> {
+    let dir = paths::models_dir();
+    let mut out: Vec<String> = c
+        .models
+        .iter()
+        .flat_map(|m| m.files.iter())
+        .filter(|f| {
+            std::fs::metadata(dir.join(&f.file_name)).is_ok_and(|md| md.is_file() && md.len() == f.size_bytes)
+        })
+        .map(|f| f.file_name.clone())
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn platform_runtime<'a>(c: &'a Catalog, p: &DeviceProfile) -> Option<&'a CatalogRuntime> {
+    catalog::runtime_for(c, &p.os, &p.arch)
+}
+
+/// The platform runtime is extracted (or a developer `PRR_LLAMA_SERVER` override is set).
+pub fn runtime_installed(c: &Catalog, p: &DeviceProfile) -> bool {
+    runtime::env_override().is_some()
+        || platform_runtime(c, p).is_some_and(|r| runtime::installed_server_path(r).is_file())
+}
+
+// ---------------------------------------------------------------------------
+// status
+// ---------------------------------------------------------------------------
+
+/// State derivation (§16.2), first match wins. Pure.
+pub fn derive_state(
+    pi: &PaperIntelligenceSettings,
+    profile: &DeviceProfile,
+    c: &Catalog,
+    installed: &[String],
+    disk_used_bytes: u64,
+    active: Option<&JobProgress>,
+) -> (AssistantState, Option<SafeModeReason>) {
+    if !pi.enabled {
+        return (AssistantState::Off, None);
+    }
+    match active.map(|j| j.kind) {
+        Some(JobKind::Download) => return (AssistantState::Downloading, None),
+        Some(JobKind::Calibrate) => return (AssistantState::Calibrating, None),
+        _ => {}
+    }
+    if profile.device_class == DeviceClass::Unsupported {
+        return (AssistantState::SafeMode, Some(SafeModeReason::UnsupportedPlatform));
+    }
+    // Disk already used by Paper Intelligence counts as available to it.
+    let mut budget_profile = profile.clone();
+    budget_profile.free_disk_gb += disk_used_bytes as f64 / BYTES_PER_GB;
+    let max = ceiling::propose(&budget_profile, CeilingMode::Performance).ceiling;
+    let any_fits = c.models.iter().filter(|m| m.role == ModelRole::Generator).any(|m| {
+        if catalog::is_installed(m, installed) {
+            catalog::support_installed(m, &max, &budget_profile).supported
+        } else {
+            catalog::support(m, &max, &budget_profile).supported
+        }
+    });
+    if !any_fits {
+        return (AssistantState::SafeMode, Some(SafeModeReason::DeviceBelowMinimum));
+    }
+    if let Some(fp) = &pi.hardware_fingerprint {
+        if device::hardware_downgraded(fp, &profile.fingerprint) {
+            return (AssistantState::SafeMode, Some(SafeModeReason::HardwareChanged));
+        }
+    }
+    if !pi.setup_complete {
+        return (AssistantState::NeedsSetup, None);
+    }
+    let (Some(ceiling), Some(gen_id)) = (&pi.ceiling, &pi.generator_model_id) else {
+        return (AssistantState::NeedsSetup, None);
+    };
+    let Some(model) = c.models.iter().find(|m| &m.id == gen_id) else {
+        return (AssistantState::NeedsSetup, None);
+    };
+    if !catalog::is_installed(model, installed) {
+        // The model files were removed outside the app: the wizard must download them again.
+        return (AssistantState::NeedsSetup, None);
+    }
+    if !catalog::support_installed(model, ceiling, profile).supported {
+        return (AssistantState::SafeMode, Some(SafeModeReason::ModelExceedsCeiling));
+    }
+    (AssistantState::Ready, None)
+}
+
+pub async fn status(app: &AppHandle) -> AppResult<AssistantStatus> {
+    let runtime = rt(app);
+    let profile = runtime.profile().await?;
+    let pi = pi_snapshot(app);
+    let c = catalog::load_bundled()?;
+    let (installed, disk_used) = tauri::async_runtime::spawn_blocking({
+        let c = c.clone();
+        move || (installed_files(&c), paths::dir_size(&paths::data_dir()))
+    })
+    .await
+    .map_err(join_err)?;
+    let active = runtime.active_progress();
+    let (state, reason) = derive_state(&pi, &profile, &c, &installed, disk_used, active.as_ref());
+    let installed_model_ids = c
+        .models
+        .iter()
+        .filter(|m| catalog::is_installed(m, &installed))
+        .map(|m| m.id.clone())
+        .collect();
+    Ok(AssistantStatus {
+        enabled: pi.enabled,
+        setup_complete: pi.setup_complete,
+        state,
+        safe_mode_reason: reason,
+        mode: pi.mode,
+        ceiling: pi.ceiling,
+        setup_ceiling: pi.setup_ceiling,
+        generator_model_id: pi.generator_model_id,
+        embedder_model_id: pi.embedder_model_id,
+        runtime_installed: runtime_installed(&c, &profile),
+        installed_model_ids,
+        calibration: pi.calibration,
+        active_job: active,
+        catalog_version: c.catalog_version,
+        policy_version: POLICY_VERSION.to_string(),
+        disk_used_bytes: disk_used,
+    })
+}
+
+/// Compute the status and emit it on `assistant://state`.
+pub async fn emit_state(app: &AppHandle) -> AppResult<AssistantStatus> {
+    let s = status(app).await?;
+    let _ = app.emit(EVENT_STATE, &s);
+    Ok(s)
+}
+
+// ---------------------------------------------------------------------------
+// setup / ceiling
+// ---------------------------------------------------------------------------
+
+pub async fn propose_ceiling(app: &AppHandle, mode: CeilingMode) -> AppResult<CeilingProposal> {
+    let p = rt(app).profile_fresh_disk().await?;
+    Ok(ceiling::propose(&p, mode))
+}
+
+pub async fn start_setup(app: &AppHandle, c: Ceiling) -> AppResult<AssistantStatus> {
+    let profile = rt(app).profile_fresh_disk().await?;
+    if profile.device_class == DeviceClass::Unsupported {
+        return Err(AppError::msg("Paper Intelligence isn't available on this platform yet."));
+    }
+    let max = ceiling::propose(&profile, CeilingMode::Performance).ceiling;
+    ceiling::validate_within(&c, &max)?;
+    update_pi(app, |pi| {
+        pi.enabled = true;
+        pi.mode = c.mode;
+        pi.setup_ceiling = Some(c.clone());
+        pi.ceiling = Some(c);
+        pi.hardware_fingerprint = Some(profile.fingerprint.clone());
+        pi.setup_complete = false;
+    })?;
+    emit_state(app).await
+}
+
+pub async fn set_ceiling(app: &AppHandle, c: Ceiling) -> AppResult<AssistantStatus> {
+    let max = pi_snapshot(app)
+        .setup_ceiling
+        .ok_or_else(|| AppError::msg("Run Paper Intelligence setup first."))?;
+    ceiling::validate_within(&c, &max)?;
+    update_pi(app, |pi| {
+        pi.mode = c.mode;
+        pi.ceiling = Some(c);
+    })?;
+    emit_state(app).await
+}
+
+pub async fn reset_safe_defaults(app: &AppHandle) -> AppResult<AssistantStatus> {
+    let max = pi_snapshot(app)
+        .setup_ceiling
+        .ok_or_else(|| AppError::msg("Run Paper Intelligence setup first."))?;
+    let profile = rt(app).profile_fresh_disk().await?;
+    let c = ceiling::safe_defaults(&profile, &max);
+    update_pi(app, |pi| {
+        pi.mode = c.mode;
+        pi.ceiling = Some(c);
+    })?;
+    emit_state(app).await
+}
+
+pub async fn list_models(app: &AppHandle) -> AppResult<ModelList> {
+    let profile = rt(app).profile_fresh_disk().await?;
+    let pi = pi_snapshot(app);
+    let c = catalog::load_bundled()?;
+    let ceiling = pi
+        .ceiling
+        .clone()
+        .unwrap_or_else(|| ceiling::propose(&profile, CeilingMode::Balanced).ceiling);
+    let installed = installed_files(&c);
+    let rt_installed = runtime_installed(&c, &profile);
+    Ok(catalog::model_list(&c, &ceiling, &profile, &installed, rt_installed, pi.calibration.as_ref()))
+}
+
+pub async fn disable(app: &AppHandle) -> AppResult<AssistantStatus> {
+    rt(app).shutdown();
+    update_pi(app, |pi| pi.enabled = false)?;
+    emit_state(app).await
+}
+
+fn remove_dir_if_exists(p: &Path) -> AppResult<()> {
+    match std::fs::remove_dir_all(p) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(AppError::msg(format!(
+            "Couldn't delete {} ({e}). Close anything using it and try again.",
+            p.display()
+        ))),
+    }
+}
+
+pub async fn remove_data(app: &AppHandle, scope: RemoveScope) -> AppResult<AssistantStatus> {
+    let runtime = rt(app);
+    runtime.cancel_and_wait(Duration::from_secs(10)).await;
+    calibrate::kill_slot(&runtime.0.server);
+    match scope {
+        RemoveScope::Index => {}
+        RemoveScope::Models => {
+            tauri::async_runtime::spawn_blocking(|| -> AppResult<()> {
+                remove_dir_if_exists(&paths::models_dir())?;
+                remove_dir_if_exists(&paths::data_dir().join("runtime"))
+            })
+            .await
+            .map_err(join_err)??;
+            update_pi(app, |pi| {
+                pi.generator_model_id = None;
+                pi.embedder_model_id = None;
+                pi.runtime_id = None;
+                pi.calibration = None;
+                pi.setup_complete = false;
+            })?;
+        }
+        RemoveScope::All => {
+            tauri::async_runtime::spawn_blocking(|| remove_dir_if_exists(&paths::data_dir()))
+                .await
+                .map_err(join_err)??;
+            update_pi(app, |pi| *pi = PaperIntelligenceSettings::default())?;
+        }
+    }
+    emit_state(app).await
+}
+
+// ---------------------------------------------------------------------------
+// download job
+// ---------------------------------------------------------------------------
+
+#[derive(Clone)]
+enum PartKind {
+    Runtime(Box<CatalogRuntime>),
+    ModelFile,
+}
+
+#[derive(Clone)]
+struct Part {
+    name: String,
+    target_id: String,
+    url: String,
+    size: u64,
+    sha256: String,
+    dest: PathBuf,
+    kind: PartKind,
+}
+
+fn model_parts(m: &CatalogModel, installed: &[String]) -> Vec<Part> {
+    m.files
+        .iter()
+        .filter(|f| !installed.contains(&f.file_name))
+        .map(|f| Part {
+            name: m.name.clone(),
+            target_id: m.id.clone(),
+            url: f.url.clone(),
+            size: f.size_bytes,
+            sha256: f.sha256.clone(),
+            dest: paths::models_dir().join(&f.file_name),
+            kind: PartKind::ModelFile,
+        })
+        .collect()
+}
+
+fn emit_progress(app: &AppHandle, p: &JobProgress) {
+    let _ = app.emit(EVENT_PROGRESS, p);
+}
+
+/// Start (or join) the download job for `model_id`. Returns the job id. The job is
+/// registered before this returns, so `status` reports `downloading` right away.
+pub async fn start_download(app: &AppHandle, model_id: String) -> AppResult<String> {
+    let runtime = rt(app);
+    if let Some(active) = runtime.active_progress() {
+        return match active.kind {
+            JobKind::Download => Ok(active.job_id),
+            _ => Err(AppError::msg("Calibration is running. Try again when it finishes.")),
+        };
+    }
+    let pi = pi_snapshot(app);
+    let ceiling = match (&pi.enabled, &pi.ceiling) {
+        (true, Some(c)) => c.clone(),
+        _ => return Err(AppError::msg("Set up Paper Intelligence first (choose a resource ceiling).")),
+    };
+    let profile = runtime.profile_fresh_disk().await?;
+    let c = catalog::load_bundled()?;
+    let model = c
+        .models
+        .iter()
+        .find(|m| m.id == model_id)
+        .cloned()
+        .ok_or_else(|| AppError::msg(format!("Unknown model \"{model_id}\".")))?;
+    let installed = installed_files(&c);
+    let sup = if catalog::is_installed(&model, &installed) {
+        catalog::support_installed(&model, &ceiling, &profile)
+    } else {
+        catalog::support(&model, &ceiling, &profile)
+    };
+    if !sup.supported {
+        return Err(AppError::msg(sup.reason.unwrap_or_else(|| "This model doesn't fit your ceiling.".into())));
+    }
+
+    let mut parts = Vec::new();
+    if !runtime_installed(&c, &profile) {
+        let r = platform_runtime(&c, &profile)
+            .ok_or_else(|| AppError::msg("Paper Intelligence isn't available on this platform yet."))?;
+        let ext = match r.archive {
+            ArchiveKind::TarGz => "tar.gz",
+            ArchiveKind::Zip => "zip",
+        };
+        parts.push(Part {
+            name: "the Paper Intelligence runtime".into(),
+            target_id: r.id.clone(),
+            url: r.url.clone(),
+            size: r.size_bytes,
+            sha256: r.sha256.clone(),
+            dest: paths::data_dir().join("runtime").join(format!("{}.{ext}", r.id)),
+            kind: PartKind::Runtime(Box::new(r.clone())),
+        });
+    }
+    let embedder = c.models.iter().find(|m| m.id == c.default_embedder_id).cloned();
+    if model.role == ModelRole::Generator {
+        if let Some(e) = &embedder {
+            parts.extend(model_parts(e, &installed));
+        }
+    }
+    parts.extend(model_parts(&model, &installed));
+
+    let total: u64 = parts.iter().map(|p| p.size).sum();
+    let needed_gb = total as f64 / BYTES_PER_GB;
+    if needed_gb > profile.free_disk_gb + 0.01 {
+        return Err(AppError::msg(format!(
+            "Not enough free disk space: needs about {} GB, {} GB is free.",
+            fmt_num(needed_gb),
+            fmt_num(profile.free_disk_gb)
+        )));
+    }
+
+    let job_id = runtime.new_job_id("download");
+    let first = JobProgress {
+        job_id: job_id.clone(),
+        kind: JobKind::Download,
+        phase: JobPhase::Running,
+        label: format!("Preparing {}", model.name),
+        target_id: Some(model.id.clone()),
+        done_bytes: 0,
+        total_bytes: total,
+        error: None,
+    };
+    let cancel = match runtime.begin_job(first.clone()) {
+        Ok(c) => c,
+        Err(active) if active.kind == JobKind::Download => return Ok(active.job_id),
+        Err(_) => return Err(AppError::msg("Calibration is running. Try again when it finishes.")),
+    };
+    emit_progress(app, &first);
+    let _ = emit_state(app).await;
+
+    let app2 = app.clone();
+    let id2 = job_id.clone();
+    tauri::async_runtime::spawn(async move {
+        let result = run_download(&app2, &id2, &parts, total, &model, embedder.as_ref(), &cancel).await;
+        let runtime = rt(&app2);
+        let final_p = runtime.update_job(&id2, |p| match &result {
+            Ok(()) => {
+                p.phase = JobPhase::Done;
+                p.label = format!("{} is ready", model.name);
+                p.done_bytes = p.total_bytes;
+            }
+            Err(e) if e.to_string() == "cancelled" => {
+                p.phase = JobPhase::Cancelled;
+                p.label = "Download paused".into();
+            }
+            Err(e) => {
+                p.phase = JobPhase::Error;
+                p.error = Some(e.to_string());
+                p.label = "Download failed".into();
+            }
+        });
+        runtime.end_job(&id2);
+        if let Some(p) = final_p {
+            emit_progress(&app2, &p);
+        }
+        let _ = emit_state(&app2).await;
+    });
+    Ok(job_id)
+}
+
+fn install_runtime(r: &CatalogRuntime, archive: &Path) -> AppResult<()> {
+    let final_dir = paths::runtime_dir(&r.id);
+    let tmp = final_dir.with_file_name(format!("{}.extracting", r.id));
+    remove_dir_if_exists(&tmp)?;
+    if let Err(e) = download::extract(archive, r.archive, &tmp) {
+        let _ = std::fs::remove_dir_all(&tmp);
+        let _ = std::fs::remove_file(archive);
+        return Err(e);
+    }
+    remove_dir_if_exists(&final_dir)?;
+    std::fs::rename(&tmp, &final_dir)?;
+    let _ = std::fs::remove_file(archive);
+    if !runtime::installed_server_path(r).is_file() {
+        return Err(AppError::msg(
+            "The runtime download didn't contain llama-server. Please try again.",
+        ));
+    }
+    Ok(())
+}
+
+async fn run_download(
+    app: &AppHandle,
+    job_id: &str,
+    parts: &[Part],
+    total: u64,
+    model: &CatalogModel,
+    embedder: Option<&CatalogModel>,
+    cancel: &AtomicBool,
+) -> AppResult<()> {
+    let runtime = rt(app);
+    let n = parts.len();
+    let mut base = 0u64;
+    for (i, part) in parts.iter().enumerate() {
+        let label = format!("Downloading {} ({} of {})", part.name, i + 1, n);
+        if let Some(p) = runtime.update_job(job_id, |p| {
+            p.label = label.clone();
+            p.target_id = Some(part.target_id.clone());
+            p.done_bytes = base;
+        }) {
+            emit_progress(app, &p);
+        }
+        let on_progress = |done: u64, _t: u64| {
+            if let Some(p) = runtime.update_job(job_id, |p| p.done_bytes = (base + done).min(total)) {
+                emit_progress(app, &p);
+            }
+        };
+        download::download_file(&part.url, &part.dest, part.size, &part.sha256, cancel, &on_progress).await?;
+        if let PartKind::Runtime(r) = &part.kind {
+            if let Some(p) = runtime.update_job(job_id, |p| p.label = "Installing the Paper Intelligence runtime".into()) {
+                emit_progress(app, &p);
+            }
+            let (r2, archive) = ((**r).clone(), part.dest.clone());
+            tauri::async_runtime::spawn_blocking(move || install_runtime(&r2, &archive))
+                .await
+                .map_err(join_err)??;
+            let id = r.id.clone();
+            update_pi(app, |pi| pi.runtime_id = Some(id))?;
+        }
+        base += part.size;
+    }
+
+    // Everything is on disk: make this model the active one.
+    let c = catalog::load_bundled()?;
+    let installed = installed_files(&c);
+    update_pi(app, |pi| {
+        match model.role {
+            ModelRole::Generator => {
+                if pi.generator_model_id.as_deref() != Some(model.id.as_str()) {
+                    // A different generator needs its own calibration before it is ready.
+                    pi.setup_complete = false;
+                }
+                pi.generator_model_id = Some(model.id.clone());
+                if let Some(e) = embedder.filter(|e| catalog::is_installed(e, &installed)) {
+                    pi.embedder_model_id = Some(e.id.clone());
+                }
+            }
+            ModelRole::Embedder => pi.embedder_model_id = Some(model.id.clone()),
+        }
+        if pi.runtime_id.is_none() {
+            pi.runtime_id = platform_runtime_id(&c);
+        }
+    })?;
+    Ok(())
+}
+
+fn platform_runtime_id(c: &Catalog) -> Option<String> {
+    catalog::runtime_for(c, std::env::consts::OS, std::env::consts::ARCH)
+        .filter(|r| runtime::installed_server_path(r).is_file())
+        .map(|r| r.id.clone())
+}
+
+// ---------------------------------------------------------------------------
+// calibration job
+// ---------------------------------------------------------------------------
+
+pub async fn calibrate(app: &AppHandle, model_id: String) -> AppResult<CalibrationResult> {
+    let runtime = rt(app);
+    let pi = pi_snapshot(app);
+    let ceiling = pi
+        .ceiling
+        .clone()
+        .ok_or_else(|| AppError::msg("Run Paper Intelligence setup first."))?;
+    let profile = runtime.profile().await?;
+    let c = catalog::load_bundled()?;
+    let model = c
+        .models
+        .iter()
+        .find(|m| m.id == model_id)
+        .cloned()
+        .ok_or_else(|| AppError::msg(format!("Unknown model \"{model_id}\".")))?;
+    if model.role != ModelRole::Generator {
+        return Err(AppError::msg("Only answer models can be calibrated."));
+    }
+    let installed = installed_files(&c);
+    if !catalog::is_installed(&model, &installed) {
+        return Err(AppError::msg(format!("Download {} before calibrating it.", model.name)));
+    }
+    let server = runtime::server_path(platform_runtime(&c, &profile)).ok_or_else(|| {
+        AppError::msg("The Paper Intelligence runtime isn't installed. Download a model to install it.")
+    })?;
+    let model_path = paths::models_dir().join(&model.files[0].file_name);
+    let plan = runtime::plan(&model, &ceiling);
+
+    let job_id = runtime.new_job_id("calibrate");
+    let first = JobProgress {
+        job_id: job_id.clone(),
+        kind: JobKind::Calibrate,
+        phase: JobPhase::Running,
+        label: format!("Measuring the speed of {}", model.name),
+        target_id: Some(model.id.clone()),
+        done_bytes: 0,
+        total_bytes: 0,
+        error: None,
+    };
+    let cancel = runtime
+        .begin_job(first.clone())
+        .map_err(|_| AppError::msg("Another Paper Intelligence task is running. Try again when it finishes."))?;
+    emit_progress(app, &first);
+    let _ = emit_state(app).await;
+
+    let measured = calibrate::run(&server, &model_path, &plan, runtime.0.server.clone(), &cancel).await;
+
+    let outcome: AppResult<CalibrationResult> = measured.and_then(|m| {
+        let calibration = Calibration {
+            model_id: model.id.clone(),
+            tokens_per_second: m.tokens_per_second,
+            prompt_tokens_per_second: m.prompt_tokens_per_second,
+            peak_ram_gb: m.peak_ram_gb,
+            plan: plan.clone(),
+            measured_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        };
+        let fast_enough = m.tokens_per_second >= MIN_TOKENS_PER_SECOND;
+        let fits = m.peak_ram_gb <= ceiling.ram_gb;
+        let supported = fast_enough && fits;
+        let suggestion = if supported {
+            None
+        } else {
+            catalog::next_smaller_supported(&c, &model.id, &ceiling, &profile)
+        };
+        let tps = fmt_num(m.tokens_per_second);
+        let mut message = if supported {
+            format!("{} answers at about {tps} tokens per second on this computer.", model.name)
+        } else if !fast_enough {
+            format!(
+                "{} is too slow on this computer ({tps} tokens per second; at least {} is needed).",
+                model.name,
+                fmt_num(MIN_TOKENS_PER_SECOND)
+            )
+        } else {
+            format!(
+                "{} used about {} GB of memory, above your ceiling of {} GB.",
+                model.name,
+                fmt_num(m.peak_ram_gb),
+                fmt_num(ceiling.ram_gb)
+            )
+        };
+        if !supported {
+            match suggestion.as_ref().and_then(|s| c.models.iter().find(|m| &m.id == s)) {
+                Some(s) => message.push_str(&format!(" Try the smaller {} instead.", s.name)),
+                None => message.push_str(" No smaller model fits your ceiling."),
+            }
+        }
+        if supported {
+            let embedder_id = c
+                .models
+                .iter()
+                .find(|e| e.id == c.default_embedder_id && catalog::is_installed(e, &installed))
+                .map(|e| e.id.clone());
+            let cal = calibration.clone();
+            update_pi(app, |pi| {
+                pi.calibration = Some(cal);
+                pi.setup_complete = true;
+                pi.generator_model_id = Some(model.id.clone());
+                if embedder_id.is_some() {
+                    pi.embedder_model_id = embedder_id;
+                }
+                if pi.runtime_id.is_none() {
+                    pi.runtime_id = platform_runtime_id(&c);
+                }
+            })?;
+        }
+        Ok(CalibrationResult { calibration, supported, suggestion, message })
+    });
+
+    let final_p = runtime.update_job(&job_id, |p| match &outcome {
+        Ok(r) => {
+            p.phase = JobPhase::Done;
+            p.label = r.message.clone();
+        }
+        Err(e) if e.to_string() == "cancelled" => {
+            p.phase = JobPhase::Cancelled;
+            p.label = "Calibration cancelled".into();
+        }
+        Err(e) => {
+            p.phase = JobPhase::Error;
+            p.error = Some(e.to_string());
+            p.label = "Calibration failed".into();
+        }
+    });
+    runtime.end_job(&job_id);
+    if let Some(p) = final_p {
+        emit_progress(app, &p);
+    }
+    let _ = emit_state(app).await;
+    outcome.map_err(|e| {
+        if e.to_string() == "cancelled" {
+            AppError::msg("Calibration was cancelled.")
+        } else {
+            e
+        }
+    })
+}
+
+#[cfg(test)]
+mod unit {
+    use super::*;
+
+    fn profile(ram: f64, cores: u32, free: f64) -> DeviceProfile {
+        let gpu = GpuInfo { kind: GpuKind::AppleMetal, name: Some("Apple M2 GPU".into()), vram_gb: None };
+        DeviceProfile {
+            os: "macos".into(),
+            arch: "aarch64".into(),
+            cpu_brand: "Apple M2".into(),
+            physical_cores: cores,
+            logical_cores: cores,
+            avx2: false,
+            total_ram_gb: ram,
+            available_ram_gb: ram / 2.0,
+            gpu: gpu.clone(),
+            free_disk_gb: free,
+            on_battery: None,
+            device_class: DeviceClass::AppleSilicon,
+            fingerprint: HardwareFingerprint {
+                hash: "h".into(),
+                total_ram_gb: ram,
+                physical_cores: cores,
+                gpu_kind: GpuKind::AppleMetal,
+            },
+        }
+    }
+
+    fn ready_settings(p: &DeviceProfile, gen: &str) -> PaperIntelligenceSettings {
+        let c = ceiling::propose(p, CeilingMode::Balanced).ceiling;
+        PaperIntelligenceSettings {
+            enabled: true,
+            mode: CeilingMode::Balanced,
+            setup_ceiling: Some(c.clone()),
+            ceiling: Some(c),
+            hardware_fingerprint: Some(p.fingerprint.clone()),
+            setup_complete: true,
+            generator_model_id: Some(gen.into()),
+            ..Default::default()
+        }
+    }
+
+    fn files_of(c: &Catalog, id: &str) -> Vec<String> {
+        c.models.iter().find(|m| m.id == id).unwrap().files.iter().map(|f| f.file_name.clone()).collect()
+    }
+
+    #[test]
+    fn derive_state_order() {
+        let c = catalog::load_bundled().unwrap();
+        let p = profile(16.0, 8, 100.0);
+        let installed = files_of(&c, "qwen3-4b-q4km");
+        let mut pi = ready_settings(&p, "qwen3-4b-q4km");
+        assert_eq!(derive_state(&pi, &p, &c, &installed, 0, None), (AssistantState::Ready, None));
+
+        let job = JobProgress {
+            job_id: "j".into(),
+            kind: JobKind::Download,
+            phase: JobPhase::Running,
+            label: String::new(),
+            target_id: None,
+            done_bytes: 0,
+            total_bytes: 0,
+            error: None,
+        };
+        assert_eq!(derive_state(&pi, &p, &c, &installed, 0, Some(&job)).0, AssistantState::Downloading);
+
+        // Ceiling lowered below the model's needs.
+        pi.ceiling = Some(Ceiling { ram_gb: 2.0, ..pi.ceiling.clone().unwrap() });
+        assert_eq!(
+            derive_state(&pi, &p, &c, &installed, 0, None),
+            (AssistantState::SafeMode, Some(SafeModeReason::ModelExceedsCeiling))
+        );
+
+        // Hardware downgrade wins over setup state.
+        let mut smaller = profile(8.0, 8, 100.0);
+        smaller.fingerprint.total_ram_gb = 8.0;
+        assert_eq!(
+            derive_state(&pi, &smaller, &c, &installed, 0, None).1,
+            Some(SafeModeReason::HardwareChanged)
+        );
+
+        // Tiny machine: nothing fits even at the maximum.
+        let tiny = profile(4.0, 2, 100.0);
+        assert_eq!(derive_state(&pi, &tiny, &c, &[], 0, None).1, Some(SafeModeReason::DeviceBelowMinimum));
+
+        pi.setup_complete = false;
+        assert_eq!(derive_state(&pi, &p, &c, &installed, 0, None).0, AssistantState::NeedsSetup);
+        pi.enabled = false;
+        assert_eq!(derive_state(&pi, &p, &c, &installed, 0, None).0, AssistantState::Off);
+    }
+
+    #[test]
+    fn installed_model_on_full_disk_is_not_below_minimum() {
+        let c = catalog::load_bundled().unwrap();
+        // 5.5 GB free after downloading ~2.8 GB: the feature's own files count as available.
+        let p = profile(16.0, 8, 5.5);
+        let installed = files_of(&c, "qwen3-4b-q4km");
+        let pi = ready_settings(&profile(16.0, 8, 12.0), "qwen3-4b-q4km");
+        let used = (2.8 * BYTES_PER_GB) as u64;
+        assert_eq!(derive_state(&pi, &p, &c, &installed, used, None).0, AssistantState::Ready);
+    }
+
+    #[test]
+    fn unsupported_platform_is_safe_mode() {
+        let c = catalog::load_bundled().unwrap();
+        let mut p = profile(16.0, 8, 100.0);
+        p.device_class = DeviceClass::Unsupported;
+        let pi = ready_settings(&profile(16.0, 8, 100.0), "qwen3-4b-q4km");
+        assert_eq!(derive_state(&pi, &p, &c, &[], 0, None).1, Some(SafeModeReason::UnsupportedPlatform));
+    }
+}
