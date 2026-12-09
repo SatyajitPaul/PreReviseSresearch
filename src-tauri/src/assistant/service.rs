@@ -19,12 +19,26 @@ struct ActiveJob {
     cancel: Arc<AtomicBool>,
 }
 
-#[derive(Default)]
 struct Shared {
     job: Mutex<Option<ActiveJob>>,
     profile: Mutex<Option<DeviceProfile>>,
     server: Arc<Mutex<Option<Child>>>,
+    pool: provider::LocalServerPool,
     counter: AtomicU64,
+}
+
+impl Default for Shared {
+    fn default() -> Self {
+        let server = Arc::new(Mutex::new(None));
+        let pool = provider::LocalServerPool::new(server.clone());
+        Self {
+            job: Mutex::new(None),
+            profile: Mutex::new(None),
+            server,
+            pool,
+            counter: AtomicU64::new(0),
+        }
+    }
 }
 
 /// Managed Tauri state (`app.manage(AssistantRuntime::default())`). Cheap to clone.
@@ -43,7 +57,7 @@ impl AssistantRuntime {
     /// Cancel any job and kill any llama-server (app exit, disable).
     pub fn shutdown(&self) {
         self.cancel_active();
-        calibrate::kill_slot(&self.0.server);
+        self.0.pool.stop();
     }
 
     fn cancel_active(&self) {
@@ -440,9 +454,13 @@ fn remove_dir_if_exists(p: &Path) -> AppResult<()> {
 pub async fn remove_data(app: &AppHandle, scope: RemoveScope) -> AppResult<AssistantStatus> {
     let runtime = rt(app);
     runtime.cancel_and_wait(Duration::from_secs(10)).await;
-    calibrate::kill_slot(&runtime.0.server);
+    runtime.0.pool.stop();
     match scope {
-        RemoveScope::Index => {}
+        RemoveScope::Index => {
+            let _ = app
+                .state::<AppState>()
+                .with_lib(index::clear_all_indexes);
+        }
         RemoveScope::Models => {
             tauri::async_runtime::spawn_blocking(|| -> AppResult<()> {
                 remove_dir_if_exists(&paths::models_dir())?;
@@ -459,6 +477,9 @@ pub async fn remove_data(app: &AppHandle, scope: RemoveScope) -> AppResult<Assis
             })?;
         }
         RemoveScope::All => {
+            let _ = app
+                .state::<AppState>()
+                .with_lib(index::clear_all_indexes);
             tauri::async_runtime::spawn_blocking(|| remove_dir_if_exists(&paths::data_dir()))
                 .await
                 .map_err(join_err)??;
@@ -933,6 +954,7 @@ pub async fn calibrate(app: &AppHandle, model_id: String) -> AppResult<Calibrati
     })?;
     let model_path = paths::models_dir().join(&model.files[0].file_name);
     let mut plan = runtime::plan_for_device(&model, &ceiling, &profile);
+    runtime.0.pool.stop();
 
     let job_id = runtime.new_job_id("calibrate");
     let first = JobProgress {
@@ -1071,6 +1093,201 @@ pub async fn calibrate(app: &AppHandle, model_id: String) -> AppResult<Calibrati
             e
         }
     })
+}
+
+// ---------------------------------------------------------------------------
+// Phases 2 & 3: per-document indexing, isolated chat history, grounded Ask
+// ---------------------------------------------------------------------------
+
+pub fn index_paper_units(
+    app: &AppHandle,
+    item_id: i64,
+    units: &[PdfUnitInput],
+) -> AppResult<IndexStatus> {
+    app.state::<AppState>()
+        .with_lib(|lib| index::index_paper_units(lib, item_id, units))
+}
+
+pub fn reindex_project(app: &AppHandle, project_id: i64) -> AppResult<IndexStatus> {
+    app.state::<AppState>()
+        .with_lib(|lib| index::index_project(lib, project_id))
+}
+
+pub fn index_status(app: &AppHandle, scope: &AskScope) -> AppResult<IndexStatus> {
+    app.state::<AppState>()
+        .with_lib(|lib| index::index_status(lib, scope))
+}
+
+pub fn list_chat(app: &AppHandle, scope: &AskScope) -> AppResult<Vec<ChatMessage>> {
+    app.state::<AppState>()
+        .with_lib(|lib| index::list_chat_messages(lib, scope))
+}
+
+pub fn clear_chat(app: &AppHandle, scope: &AskScope) -> AppResult<()> {
+    app.state::<AppState>()
+        .with_lib(|lib| index::clear_chat_history(lib, scope))
+}
+
+/// Resolve an installed generator + runtime + device-appropriate plan for local Q&A.
+async fn resolve_local_generator(
+    app: &AppHandle,
+) -> AppResult<Option<(PathBuf, CatalogModel, PathBuf, RuntimePlan)>> {
+    let pi = pi_snapshot(app);
+    let c = catalog::load_bundled()?;
+    let installed = tauri::async_runtime::spawn_blocking({
+        let c = c.clone();
+        move || installed_files(&c)
+    })
+    .await
+    .map_err(join_err)?;
+
+    let server_bin = runtime::server_path(platform_runtime(&c));
+    let Some(server_bin) = server_bin else {
+        return Ok(None);
+    };
+
+    // Prefer the configured generator if installed; otherwise fall back to any installed generator
+    // (including the tiny starter model) so Ask works seamlessly out of the box.
+    let model = pi
+        .generator_model_id
+        .as_deref()
+        .and_then(|id| c.models.iter().find(|m| m.id == id && m.role == ModelRole::Generator))
+        .filter(|m| catalog::is_installed(m, &installed))
+        .or_else(|| {
+            c.models
+                .iter()
+                .filter(|m| m.role == ModelRole::Generator && catalog::is_installed(m, &installed))
+                .min_by(|a, b| {
+                    a.requirements
+                        .ram_gb
+                        .partial_cmp(&b.requirements.ram_gb)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+        })
+        .cloned();
+
+    let Some(model) = model else {
+        return Ok(None);
+    };
+
+    let Some(first_file) = model.files.first() else {
+        return Ok(None);
+    };
+    let model_path = paths::models_dir().join(&first_file.file_name);
+    if !model_path.is_file() {
+        return Ok(None);
+    }
+
+    let profile = rt(app).profile().await?;
+    let ceiling = pi
+        .ceiling
+        .clone()
+        .unwrap_or_else(|| ceiling::propose(&profile, CeilingMode::Balanced).ceiling);
+
+    // Enforce the hardware ceiling: never run a model that exceeds the user's configured ceiling.
+    if !catalog::support_installed(&model, &ceiling, &profile).supported {
+        return Ok(None);
+    }
+
+    let plan = pi
+        .calibration
+        .as_ref()
+        .filter(|cal| cal.model_id == model.id)
+        .map(|cal| cal.plan.clone())
+        .unwrap_or_else(|| runtime::plan_for_device(&model, &ceiling, &profile));
+
+    Ok(Some((server_bin, model, model_path, plan)))
+}
+
+/// Ask a grounded question scoped strictly to one PDF (`AskScope::Paper`) or one writing
+/// project (`AskScope::Project`).
+///
+/// Locking discipline: SQLite `library` lock is acquired briefly for retrieval, released before
+/// any async inference, then re-acquired briefly to persist the chat turn.
+pub async fn ask(app: &AppHandle, scope: AskScope, question: String) -> AppResult<ChatMessage> {
+    let q = question.trim().to_string();
+    if q.is_empty() {
+        return Err(AppError::msg("Please enter a question."));
+    }
+
+    // 1. Synchronous SQLite step (auto-reindex project if stale, then strictly scoped retrieval).
+    let retrieval = app.state::<AppState>().with_lib(|lib| {
+        if let AskScope::Project { project_id } = scope {
+            let st = index::project_index_status(lib, project_id)?;
+            if !st.indexed || st.stale {
+                index::index_project(lib, project_id)?;
+            }
+        }
+        retrieve::retrieve_for_scope(lib, &scope, &q, retrieve::DEFAULT_TOP_K)
+    })?;
+
+    // 2. Async answer pipeline (library mutex is NOT held here!).
+    let evidence: Vec<Evidence> = retrieval.units.iter().map(|u| u.evidence.clone()).collect();
+    let answer = if !retrieval.gate_passed || evidence.is_empty() {
+        let res = AnswerResult {
+            answerable: false,
+            claims: vec![],
+            confidence: (retrieval.top_score * 0.5).clamp(0.0, 1.0),
+            abstained: true,
+            abstain_reason: Some(AbstainReason::NotInDocument),
+            index_version: retrieval.index_version,
+            provider: ProviderKind::Local,
+        };
+        verifier::build_chat_answer(res, &evidence, false)
+    } else if let Some((server_bin, model, model_path, plan)) = resolve_local_generator(app).await? {
+        let ctx_size = plan.ctx_size;
+        let local_provider = provider::LocalProvider {
+            pool: rt(app).0.pool.clone(),
+            server_bin,
+            model_id: model.id,
+            model_path,
+            plan,
+        };
+        provider::run_answer_pipeline(&local_provider, &scope, &q, &retrieval, ctx_size).await?
+    } else {
+        // Safe-mode / pre-download graceful fallback: return exact matching passages with
+        // clickable jump links without fabricating any generated prose.
+        let res = AnswerResult {
+            answerable: false,
+            claims: vec![],
+            confidence: retrieval.top_score.clamp(0.0, 1.0),
+            abstained: true,
+            abstain_reason: Some(AbstainReason::LowConfidence),
+            index_version: retrieval.index_version,
+            provider: ProviderKind::Local,
+        };
+        verifier::build_chat_answer(res, &evidence, true)
+    };
+
+    let summary_text = if answer.result.answerable && !answer.result.claims.is_empty() {
+        answer
+            .result
+            .claims
+            .iter()
+            .map(|c| c.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")
+    } else if answer.retrieval_only {
+        "Local model is not ready yet — showing the closest matching passages from this document."
+            .to_string()
+    } else {
+        match answer.result.abstain_reason {
+            Some(AbstainReason::NotInDocument) => {
+                "I couldn't find enough information in this document to answer that without guessing."
+                    .to_string()
+            }
+            _ => "I wasn't confident enough in the retrieved passages to give a verified answer."
+                .to_string(),
+        }
+    };
+
+    // 3. Persist the user question and verified assistant answer strictly under `(kind, ref_id)`.
+    let assistant_msg = app.state::<AppState>().with_lib(|lib| {
+        index::append_chat_message(lib, &scope, "user", &q, None)?;
+        index::append_chat_message(lib, &scope, "assistant", &summary_text, Some(&answer))
+    })?;
+
+    Ok(assistant_msg)
 }
 
 #[cfg(test)]

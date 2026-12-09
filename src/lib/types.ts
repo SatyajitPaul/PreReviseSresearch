@@ -912,16 +912,24 @@ export const ASSISTANT_EVENTS = {
   answer: "assistant://answer",
 } as const;
 
-// Pro-readiness seams (§2.1) — used from Phase 2.
+// Pro-readiness seams (§2.1) & Phase 2-3 Ask / Indexing types.
 export type ProviderKind = "local" | "cloud";
 export type EvidenceKind = "sentence" | "figure";
+export interface EvidenceRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
 export interface Evidence {
   id: string;
   kind: EvidenceKind;
   text: string;
   page: number | null;
   file: string | null;
-  rects: { x: number; y: number; w: number; h: number }[];
+  startLine?: number | null;
+  endLine?: number | null;
+  rects: EvidenceRect[];
   sectionPath: string | null;
 }
 export type AskScope = { kind: "paper"; itemId: number } | { kind: "project"; projectId: number };
@@ -938,4 +946,50 @@ export interface AnswerResult {
   abstainReason: AbstainReason | null;
   indexVersion: number;
   provider: ProviderKind;
+}
+
+export interface PdfUnitInput {
+  ord: number;
+  section: string;
+  page: number;
+  text: string;
+  rects: EvidenceRect[];
+}
+
+export interface IndexStatus {
+  scope: AskScope;
+  indexed: boolean;
+  stale: boolean;
+  changedFiles: number;
+  unitCount: number;
+  contentHash: string | null;
+  indexedAt: string | null;
+  indexVersion: number;
+}
+
+export interface ResolvedCitation {
+  index: number;
+  evidenceId: string;
+  text: string;
+  page: number | null;
+  file: string | null;
+  startLine: number | null;
+  endLine: number | null;
+  rects: EvidenceRect[];
+  sectionPath: string | null;
+}
+
+export interface ChatAnswer {
+  result: AnswerResult;
+  citations: ResolvedCitation[];
+  related: ResolvedCitation[];
+  retrievalOnly?: boolean;
+}
+
+export interface ChatMessage {
+  id: number;
+  role: "user" | "assistant";
+  content: string;
+  answer: ChatAnswer | null;
+  createdAt: string;
 }

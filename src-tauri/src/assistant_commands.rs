@@ -94,3 +94,45 @@ pub async fn assistant_set_hf_token(token: String) -> AppResult<HfAuthStatus> {
 pub async fn assistant_clear_hf_token() -> AppResult<HfAuthStatus> {
     service::clear_hf_token()
 }
+
+// ---------------------------------------------------------------------------
+// Phases 2 & 3: Per-document indexing & grounded Q&A
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn assistant_index_paper(
+    app: AppHandle,
+    item_id: i64,
+    units: Vec<PdfUnitInput>,
+) -> AppResult<IndexStatus> {
+    service::index_paper_units(&app, item_id, &units)
+}
+
+#[tauri::command]
+pub async fn assistant_reindex_project(app: AppHandle, project_id: i64) -> AppResult<IndexStatus> {
+    service::reindex_project(&app, project_id)
+}
+
+#[tauri::command]
+pub async fn assistant_index_status(app: AppHandle, scope: AskScope) -> AppResult<IndexStatus> {
+    service::index_status(&app, &scope)
+}
+
+#[tauri::command]
+pub async fn assistant_ask(
+    app: AppHandle,
+    scope: AskScope,
+    question: String,
+) -> AppResult<ChatMessage> {
+    service::ask(&app, scope, question).await
+}
+
+#[tauri::command]
+pub async fn assistant_list_chat(app: AppHandle, scope: AskScope) -> AppResult<Vec<ChatMessage>> {
+    service::list_chat(&app, &scope)
+}
+
+#[tauri::command]
+pub async fn assistant_clear_chat(app: AppHandle, scope: AskScope) -> AppResult<()> {
+    service::clear_chat(&app, &scope)
+}

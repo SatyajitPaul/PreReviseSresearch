@@ -9,6 +9,7 @@ pub fn migrations() -> Migrations<'static> {
         M::up(V4),
         M::up(V5),
         M::up(V6),
+        M::up(V7),
     ])
 }
 
@@ -259,4 +260,76 @@ ALTER TABLE projects ADD COLUMN github_private INTEGER NOT NULL DEFAULT 1;
 const V6: &str = r#"
 CREATE INDEX IF NOT EXISTS collection_items_item ON collection_items(item_id);
 CREATE INDEX IF NOT EXISTS item_tags_item ON item_tags(item_id);
+"#;
+
+/// M10 Paper Intelligence (Phases 2 & 3): per-document grounded index, FTS5 retrieval,
+/// figure cache, and independent per-document chat history.
+const V7: &str = r#"
+CREATE TABLE pi_documents (
+    id              INTEGER PRIMARY KEY,
+    kind            TEXT NOT NULL,            -- 'paper' | 'project'
+    ref_id          INTEGER NOT NULL,
+    content_hash    TEXT NOT NULL DEFAULT '',
+    embed_model_id  TEXT NOT NULL DEFAULT '',
+    index_version   INTEGER NOT NULL DEFAULT 1,
+    status          TEXT NOT NULL DEFAULT 'ready',
+    unit_count      INTEGER NOT NULL DEFAULT 0,
+    indexed_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+    UNIQUE(kind, ref_id)
+);
+
+CREATE TABLE pi_document_files (
+    document_id     INTEGER NOT NULL REFERENCES pi_documents(id) ON DELETE CASCADE,
+    file            TEXT NOT NULL,
+    file_hash       TEXT NOT NULL,
+    PRIMARY KEY (document_id, file)
+);
+
+CREATE TABLE pi_units (
+    id              INTEGER PRIMARY KEY,
+    document_id     INTEGER NOT NULL REFERENCES pi_documents(id) ON DELETE CASCADE,
+    ord             INTEGER NOT NULL,
+    section         TEXT NOT NULL DEFAULT '',
+    file            TEXT,                     -- NULL for PDFs, project-relative path for LaTeX
+    page            INTEGER,                  -- 1-based PDF page
+    start_line      INTEGER,                  -- 1-based start line in .tex file
+    end_line        INTEGER,                  -- 1-based end line in .tex file
+    text            TEXT NOT NULL,
+    text_hash       TEXT NOT NULL,
+    rects_json      TEXT NOT NULL DEFAULT '[]',
+    embedding       BLOB
+);
+CREATE INDEX pi_units_doc_ord ON pi_units(document_id, ord);
+CREATE INDEX pi_units_doc_file ON pi_units(document_id, file);
+
+CREATE VIRTUAL TABLE pi_units_fts USING fts5(
+    text,
+    section,
+    document_id UNINDEXED,
+    unit_id UNINDEXED,
+    tokenize = 'unicode61 remove_diacritics 2'
+);
+
+CREATE TABLE pi_figures (
+    id              INTEGER PRIMARY KEY,
+    document_id     INTEGER NOT NULL REFERENCES pi_documents(id) ON DELETE CASCADE,
+    page            INTEGER NOT NULL,
+    rect_json       TEXT NOT NULL DEFAULT '{}',
+    caption         TEXT NOT NULL DEFAULT '',
+    crop_path       TEXT,
+    analysis_json   TEXT,
+    analyzed_at     TEXT
+);
+CREATE INDEX pi_figures_doc ON pi_figures(document_id, page);
+
+CREATE TABLE pi_chat_messages (
+    id              INTEGER PRIMARY KEY,
+    kind            TEXT NOT NULL,            -- 'paper' | 'project'
+    ref_id          INTEGER NOT NULL,
+    role            TEXT NOT NULL,            -- 'user' | 'assistant'
+    content         TEXT NOT NULL,
+    answer_json     TEXT,
+    created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
+CREATE INDEX pi_chat_scope ON pi_chat_messages(kind, ref_id, id);
 "#;

@@ -4,6 +4,7 @@ import { api } from "./ipc";
 import type {
   Annotation,
   AnnotationInput,
+  AskScope,
   CommentDraft,
   Item,
   ItemFilter,
@@ -63,6 +64,10 @@ export const keys = {
   deviceProfile: ["deviceProfile"] as const,
   ceilingProposal: (mode: CeilingMode) => ["ceilingProposal", mode] as const,
   hfAuthStatus: ["hfAuthStatus"] as const,
+  assistantIndexStatus: (scope: AskScope) =>
+    ["assistantIndexStatus", scope.kind, scope.kind === "paper" ? scope.itemId : scope.projectId] as const,
+  assistantChat: (scope: AskScope) =>
+    ["assistantChat", scope.kind, scope.kind === "paper" ? scope.itemId : scope.projectId] as const,
 };
 
 export const useLibrary = () => useQuery({ queryKey: keys.library, queryFn: api.currentLibrary });
@@ -73,6 +78,18 @@ export const useAssistantModels = (enabled: boolean) =>
   useQuery({ queryKey: keys.assistantModels, queryFn: api.assistantListModels, enabled });
 export const useHfAuthStatus = () =>
   useQuery({ queryKey: keys.hfAuthStatus, queryFn: api.assistantHfAuthStatus });
+export const useAssistantIndexStatus = (scope: AskScope, enabled = true) =>
+  useQuery({
+    queryKey: keys.assistantIndexStatus(scope),
+    queryFn: () => api.assistantIndexStatus(scope),
+    enabled,
+  });
+export const useAssistantChat = (scope: AskScope, enabled = true) =>
+  useQuery({
+    queryKey: keys.assistantChat(scope),
+    queryFn: () => api.assistantListChat(scope),
+    enabled,
+  });
 /** Hardware probe: only run once the user opts in; cached for the app session. */
 export const useDeviceProfile = (enabled: boolean) =>
   useQuery({

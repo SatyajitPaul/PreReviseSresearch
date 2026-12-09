@@ -537,12 +537,11 @@ pub struct HfAuthStatus {
 }
 
 // ---------------------------------------------------------------------------
-// Pro-readiness seams (§2.1). Defined now; used from Phase 2.
+// Pro-readiness seams (§2.1) and Phase 2-3 Ask & Indexing types.
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
-#[allow(dead_code)] // used from Phase 2
 pub enum ProviderKind {
     #[default]
     Local,
@@ -551,7 +550,6 @@ pub enum ProviderKind {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-#[allow(dead_code)] // used from Phase 2
 pub enum EvidenceKind {
     Sentence,
     Figure,
@@ -559,7 +557,6 @@ pub enum EvidenceKind {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-#[allow(dead_code)] // used from Phase 2
 pub struct Rect {
     pub x: f64,
     pub y: f64,
@@ -569,29 +566,46 @@ pub struct Rect {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-#[allow(dead_code)] // used from Phase 2
 pub struct Evidence {
     pub id: String,
     pub kind: EvidenceKind,
     pub text: String,
     pub page: Option<u32>,
     pub file: Option<String>,
+    #[serde(default)]
+    pub start_line: Option<u32>,
+    #[serde(default)]
+    pub end_line: Option<u32>,
     pub rects: Vec<Rect>,
     pub section_path: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
-#[allow(dead_code)] // used from Phase 2
 pub enum AskScope {
     Paper { item_id: i64 },
     Project { project_id: i64 },
 }
 
+impl AskScope {
+    pub fn kind_str(&self) -> &'static str {
+        match self {
+            AskScope::Paper { .. } => "paper",
+            AskScope::Project { .. } => "project",
+        }
+    }
+
+    pub fn ref_id(&self) -> i64 {
+        match self {
+            AskScope::Paper { item_id } => *item_id,
+            AskScope::Project { project_id } => *project_id,
+        }
+    }
+}
+
 /// Self-contained: never file paths, the whole PDF or the project (§2.1 seam 2).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-#[allow(dead_code)] // used from Phase 2
 pub struct AnswerRequest {
     pub question: String,
     pub evidence: Vec<Evidence>,
@@ -601,7 +615,6 @@ pub struct AnswerRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-#[allow(dead_code)] // used from Phase 2
 pub struct Claim {
     pub text: String,
     pub evidence_ids: Vec<String>,
@@ -609,7 +622,6 @@ pub struct Claim {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-#[allow(dead_code)] // used from Phase 2
 pub enum AbstainReason {
     NotInDocument,
     LowConfidence,
@@ -619,7 +631,6 @@ pub enum AbstainReason {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-#[allow(dead_code)] // used from Phase 2
 pub struct AnswerResult {
     pub answerable: bool,
     pub claims: Vec<Claim>,
@@ -629,4 +640,69 @@ pub struct AnswerResult {
     pub index_version: u32,
     #[serde(default)]
     pub provider: ProviderKind,
+}
+
+/// Extracted passage sent from the frontend PDF.js extractor to persist in SQLite.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfUnitInput {
+    pub ord: u32,
+    pub section: String,
+    pub page: u32,
+    pub text: String,
+    pub rects: Vec<Rect>,
+}
+
+/// Indexing state for a single paper or writing project.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct IndexStatus {
+    pub scope: AskScope,
+    pub indexed: bool,
+    pub stale: bool,
+    pub changed_files: u32,
+    pub unit_count: u32,
+    pub content_hash: Option<String>,
+    pub indexed_at: Option<String>,
+    pub index_version: u32,
+}
+
+/// Exact stored passage looked up from SQLite by `evidence_id` (cite by ID, render by lookup).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolvedCitation {
+    pub index: u32,
+    pub evidence_id: String,
+    pub text: String,
+    pub page: Option<u32>,
+    pub file: Option<String>,
+    pub start_line: Option<u32>,
+    pub end_line: Option<u32>,
+    pub rects: Vec<Rect>,
+    pub section_path: Option<String>,
+}
+
+/// Full grounded answer returned to the Ask UI and persisted in `pi_chat_messages`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatAnswer {
+    pub result: AnswerResult,
+    /// Exact indexed citations referenced by `result.claims`.
+    pub citations: Vec<ResolvedCitation>,
+    /// Nearest retrieved passages shown when abstained (never presented as an answer).
+    pub related: Vec<ResolvedCitation>,
+    /// True when the answer was produced by retrieval-only fallback (no local model ready).
+    #[serde(default)]
+    pub retrieval_only: bool,
+}
+
+/// Single persisted turn in a document's isolated chat history.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatMessage {
+    pub id: i64,
+    pub role: String,
+    pub content: String,
+    pub answer: Option<ChatAnswer>,
+    pub created_at: String,
 }

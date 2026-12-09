@@ -15,6 +15,7 @@ import {
   Quote,
   ScanLine,
   Search,
+  Sparkles,
   SquareDashed,
   StickyNote,
   X,
@@ -42,14 +43,16 @@ import {
   type AnnotationColor,
   type AnnotationInput,
   type Item,
+  type ResolvedCitation,
 } from "@/lib/types";
+import { evidenceRectsToPdfRects } from "@/features/assistant/citations";
 import { writeText } from "@/features/library/clipboard";
 import { clientRectsToPdfRects, mergeLineRects, pdfRectsToCss } from "./geometry";
 import { selectionByPage } from "./selection";
 import { findInPdf, type Hit } from "./find";
 import { PageView, type NewAnnotation } from "./PageView";
 import { LeftSidebar } from "./LeftSidebar";
-import { RightSidebar } from "./RightSidebar";
+import { RightSidebar, type RightSidebarTab } from "./RightSidebar";
 import { usePdfDocument } from "./usePdfDocument";
 import { hlColor, useReaderUi, type Tool } from "./store";
 
@@ -102,6 +105,10 @@ function Reader({ item }: { item: Item }) {
   const content = useRef<HTMLDivElement>(null);
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
+  const [requestedRightTab, setRequestedRightTab] = useState<{
+    tab: RightSidebarTab;
+    nonce: number;
+  } | null>(null);
   const [popover, setPopover] = useState<Popover | null>(null);
   const [findOpen, setFindOpen] = useState(false);
   const findInput = useRef<HTMLInputElement>(null);
@@ -246,6 +253,25 @@ function Reader({ item }: { item: Item }) {
       useReaderUi.getState().flashAnnotation(a.id);
     },
     [scroller, pdf, getPage],
+  );
+
+  const jumpToCitation = useCallback(
+    async (c: ResolvedCitation) => {
+      if (!scroller || !pdf || c.page == null) return;
+      const pageNum = Math.min(pdf.numPages, Math.max(1, c.page));
+      const pdfRects = evidenceRectsToPdfRects(c.rects);
+      useReaderUi.getState().setFindHit(pdfRects.length ? { page: pageNum, rects: pdfRects } : null);
+      const page = await getPage(pageNum - 1).catch(() => null);
+      if (!page || pdfRects.length === 0) {
+        await gotoPage(pageNum);
+        return;
+      }
+      const vp = page.getViewport({ scale: layout.current.scale });
+      const [r] = pdfRectsToCss(pdfRects.slice(0, 1), vp);
+      const y = layout.current.tops[pageNum - 1] + (r?.top ?? 0);
+      scroller.scrollTo({ top: Math.max(0, y - scroller.clientHeight / 3), behavior: "smooth" });
+    },
+    [scroller, pdf, getPage, gotoPage],
   );
 
   const onAnnotationClick = useCallback((id: number) => {
@@ -603,7 +629,16 @@ function Reader({ item }: { item: Item }) {
         <IconBtn title="Open in system viewer" onClick={openExternal}>
           <ExternalLink size={14} />
         </IconBtn>
-        <IconBtn title="Toggle annotations & notes" active={rightOpen} onClick={() => setRightOpen((o) => !o)}>
+        <IconBtn
+          title="Ask Paper Intelligence about this PDF"
+          onClick={() => {
+            setRightOpen(true);
+            setRequestedRightTab({ tab: "ask", nonce: Date.now() });
+          }}
+        >
+          <Sparkles size={14} />
+        </IconBtn>
+        <IconBtn title="Toggle annotations, notes & Ask" active={rightOpen} onClick={() => setRightOpen((o) => !o)}>
           <PanelRight size={15} />
         </IconBtn>
       </header>
@@ -719,8 +754,11 @@ function Reader({ item }: { item: Item }) {
         {rightOpen && (
           <RightSidebar
             item={item}
+            pdfDoc={pdf?.doc ?? null}
             annotations={annotations}
+            requestedTab={requestedRightTab}
             onJump={jumpToAnnotation}
+            onJumpToCitation={jumpToCitation}
             onRecolor={onRecolor}
             onComment={onComment}
             onDelete={onDelete}

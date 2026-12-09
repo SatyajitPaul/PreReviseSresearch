@@ -9,6 +9,8 @@
 
 pub mod types;
 #[cfg(test)]
+mod qa_tests;
+#[cfg(test)]
 mod tests;
 
 pub mod calibrate;
@@ -17,10 +19,15 @@ pub mod ceiling;
 pub mod device;
 pub mod download;
 pub mod hf_auth;
+pub mod index;
 pub mod paths;
+pub mod prompt;
+pub mod provider;
 pub mod quality;
+pub mod retrieve;
 pub mod runtime;
 pub mod service;
+pub mod verifier;
 
 #[allow(unused_imports)] // re-exported to the submodules (and tests) through `use super::*`
 use crate::error::{AppError, AppResult};

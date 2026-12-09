@@ -6,17 +6,20 @@ import {
   Highlighter,
   PenLine,
   Send,
+  Sparkles,
   SquareDashed,
   StickyNote,
   Trash2,
 } from "lucide-react";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import type { PDFDocumentProxy } from "pdfjs-dist";
 import { BEFORE_UPDATE_EVENT } from "@/lib/updater";
 import { save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
 import { toast } from "@/components/toast";
 import { api, errorMessage } from "@/lib/ipc";
+import { extractPdfUnitsFromDoc } from "@/lib/pdf";
 import { useQueryClient } from "@tanstack/react-query";
 import { keys, useItemNote, useProjects, useSaveItemNote } from "@/lib/queries";
 import {
@@ -26,7 +29,9 @@ import {
   type Item,
   type ItemNote,
   type Project,
+  type ResolvedCitation,
 } from "@/lib/types";
+import { AskPanel } from "@/features/assistant/AskPanel";
 import { writeText } from "@/features/library/clipboard";
 import {
   formatLatexQuote,
@@ -36,23 +41,70 @@ import {
 import { hlColor, useReaderUi } from "./store";
 import { TabBtn } from "./LeftSidebar";
 
+export type RightSidebarTab = "annotations" | "notes" | "ask";
+
 export function RightSidebar({
   item,
+  pdfDoc,
   annotations,
+  requestedTab,
   onJump,
+  onJumpToCitation,
   onRecolor,
   onComment,
   onDelete,
 }: {
   item: Item;
+  pdfDoc: PDFDocumentProxy | null;
   annotations: Annotation[];
+  requestedTab?: { tab: RightSidebarTab; nonce: number } | null;
   onJump: (a: Annotation) => void;
+  onJumpToCitation: (c: ResolvedCitation) => void;
   onRecolor: (id: number, color: AnnotationColor) => void;
   onComment: (id: number, comment: string) => void;
   onDelete: (id: number) => void;
 }) {
-  const [tab, setTab] = useState<"annotations" | "notes">("annotations");
+  const [tab, setTab] = useState<RightSidebarTab>("annotations");
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [indexingPdf, setIndexingPdf] = useState(false);
+  const [indexProgress, setIndexProgress] = useState<{ done: number; total: number } | null>(null);
+  const qc = useQueryClient();
+  const indexingRef = useRef(false);
+  const scope = useMemo(() => ({ kind: "paper" as const, itemId: item.id }), [item.id]);
+
+  useEffect(() => {
+    if (requestedTab) setTab(requestedTab.tab);
+  }, [requestedTab]);
+
+  const ensurePdfIndexed = useCallback(
+    async (force = false) => {
+      if (indexingRef.current) return;
+      const status = await api.assistantIndexStatus(scope).catch(() => null);
+      if (!force && status?.indexed && !status.stale) return;
+      if (!pdfDoc) return;
+      indexingRef.current = true;
+      setIndexingPdf(true);
+      setIndexProgress({ done: 0, total: pdfDoc.numPages });
+      try {
+        const units = await extractPdfUnitsFromDoc(pdfDoc, (done, total) => {
+          setIndexProgress({ done, total });
+        });
+        await api.assistantIndexPaper(item.id, units);
+        await qc.invalidateQueries({ queryKey: keys.assistantIndexStatus(scope) });
+      } finally {
+        indexingRef.current = false;
+        setIndexingPdf(false);
+        setIndexProgress(null);
+      }
+    },
+    [item.id, pdfDoc, qc, scope],
+  );
+
+  // When the user opens the Ask tab on a PDF, index & extract once (cached by content hash).
+  useEffect(() => {
+    if (tab !== "ask" || !pdfDoc) return;
+    void ensurePdfIndexed(false).catch((e) => toast.error(errorMessage(e)));
+  }, [tab, pdfDoc, ensurePdfIndexed]);
 
   async function exportAnnotatedPdf() {
     if (!item.pdfPath) return toast.info("No PDF attached to export.");
@@ -105,6 +157,11 @@ export function RightSidebar({
         <TabBtn active={tab === "notes"} onClick={() => setTab("notes")}>
           Notes
         </TabBtn>
+        <TabBtn active={tab === "ask"} onClick={() => setTab("ask")}>
+          <span className="inline-flex items-center gap-1">
+            <Sparkles size={11} /> Ask
+          </span>
+        </TabBtn>
         <div className="flex-1" />
         <button
           title="Save a copy of this PDF with all highlights, notes, and areas embedded inside"
@@ -131,8 +188,18 @@ export function RightSidebar({
           onComment={onComment}
           onDelete={onDelete}
         />
-      ) : (
+      ) : tab === "notes" ? (
         <NotesEditor key={item.id} itemId={item.id} />
+      ) : (
+        <AskPanel
+          key={item.id}
+          scope={scope}
+          title={item.title || "Untitled paper"}
+          indexing={indexingPdf}
+          indexProgress={indexProgress}
+          onEnsureIndexed={ensurePdfIndexed}
+          onJumpToCitation={onJumpToCitation}
+        />
       )}
     </aside>
   );

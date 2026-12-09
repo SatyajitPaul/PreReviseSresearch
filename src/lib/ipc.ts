@@ -68,14 +68,18 @@ import type {
   GitHubSyncResult,
   PdfAnnotExportResult,
   // M10 Paper Intelligence
+  AskScope,
   AssistantStatus,
   Ceiling,
   CeilingMode,
   CeilingProposal,
   CalibrationResult,
+  ChatMessage,
   DeviceProfile,
   HfAuthStatus,
+  IndexStatus,
   ModelList,
+  PdfUnitInput,
   RemoveScope,
 } from "./types";
 
@@ -490,6 +494,19 @@ export const api = {
   assistantHfAuthStatus: () => invoke<HfAuthStatus>("assistant_hf_auth_status"),
   assistantSetHfToken: (token: string) => invoke<HfAuthStatus>("assistant_set_hf_token", { token }),
   assistantClearHfToken: () => invoke<HfAuthStatus>("assistant_clear_hf_token"),
+  // M10 Paper Intelligence (Phases 2 & 3: per-document indexing & grounded Q&A)
+  assistantIndexPaper: (itemId: number, units: PdfUnitInput[]) =>
+    invoke<IndexStatus>("assistant_index_paper", { itemId, units }),
+  assistantReindexProject: (projectId: number) =>
+    invoke<IndexStatus>("assistant_reindex_project", { projectId }),
+  assistantIndexStatus: (scope: AskScope) =>
+    invoke<IndexStatus>("assistant_index_status", { scope }),
+  assistantAsk: (scope: AskScope, question: string) =>
+    invoke<ChatMessage>("assistant_ask", { scope, question }),
+  assistantListChat: (scope: AskScope) =>
+    invoke<ChatMessage[]>("assistant_list_chat", { scope }),
+  assistantClearChat: (scope: AskScope) =>
+    invoke<void>("assistant_clear_chat", { scope }),
 };
 
 export function errorMessage(e: unknown): string {

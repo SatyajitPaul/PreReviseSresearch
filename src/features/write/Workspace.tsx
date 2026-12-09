@@ -24,6 +24,7 @@ import {
   Play,
   Search,
   ShieldCheck,
+  Sparkles,
   SpellCheck,
   Table2,
   Target,
@@ -50,7 +51,9 @@ import {
   useSettings,
   useSnapshotNow,
 } from "@/lib/queries";
-import type { AiFlaggedSpan, AiReport, Item, Problem } from "@/lib/types";
+import type { AiFlaggedSpan, AiReport, Item, Problem, ResolvedCitation } from "@/lib/types";
+import { AskPanel } from "@/features/assistant/AskPanel";
+import { isEditorCitationStale } from "@/features/assistant/citations";
 import { CitePicker } from "./CitePicker";
 import { ClaimFinderModal } from "./ClaimFinderModal";
 import { Editor, type EditorHandle, type FlashKind } from "./Editor";
@@ -133,7 +136,7 @@ export function Workspace() {
   const [savingCheckpoint, setSavingCheckpoint] = useState(false);
   const [claimFinderOpen, setClaimFinderOpen] = useState(false);
   const [claimSeed, setClaimSeed] = useState("");
-  const [rightPaneMode, setRightPaneMode] = useState<"compiled" | "reference">("compiled");
+  const [rightPaneMode, setRightPaneMode] = useState<"compiled" | "reference" | "ask">("compiled");
   const [refPdfItemId, setRefPdfItemId] = useState<number | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [activeText, setActiveText] = useState("");
@@ -310,6 +313,44 @@ export function Workspace() {
       .map(([p]) => p);
     await Promise.all(dirty.map(saveNow));
   }, [saveNow]);
+
+  const projectScope = useMemo(() => ({ kind: "project" as const, projectId: id }), [id]);
+  const hasUnsavedEdits = useMemo(() => Object.values(ws.dirty).some(Boolean), [ws.dirty]);
+
+  // Save-first project indexing (contract §8): flushes dirty buffers WITHOUT triggering compile.
+  const ensureProjectIndexed = useCallback(async () => {
+    await saveAll();
+    await api.assistantReindexProject(id);
+    await qc.invalidateQueries({ queryKey: keys.assistantIndexStatus(projectScope) });
+  }, [id, projectScope, qc, saveAll]);
+
+  // Stale-proof jump to a cited file & line in the LaTeX editor (contract §8).
+  const jumpToProjectCitation = useCallback(
+    async (c: ResolvedCitation) => {
+      if (!c.file) return;
+      const line = c.startLine ?? 1;
+      const currentText =
+        editor.current?.content(c.file) ??
+        (await api.readProjectFile(id, c.file).catch(() => null));
+      if (isEditorCitationStale(c, currentText)) {
+        toast.info("Draft changed since indexing — click Reindex to refresh citations");
+        return;
+      }
+      await openFile(c.file, line, "sync");
+    },
+    [id, openFile],
+  );
+
+  // Auto-index once when opening the Ask pane on an unindexed draft.
+  useEffect(() => {
+    if (rightPaneMode !== "ask" || !project) return;
+    api
+      .assistantIndexStatus(projectScope)
+      .then((st) => {
+        if (!st.indexed) return ensureProjectIndexed();
+      })
+      .catch(() => {});
+  }, [rightPaneMode, project, projectScope, ensureProjectIndexed]);
 
   // quick = single TeX pass for compile-on-save; full runs for Compile / ⌘S / opening.
   const compile = useCallback(async (quick = false) => {
@@ -1693,8 +1734,21 @@ export function Workspace() {
                   >
                     <BookOpen size={11} /> Reference PDF
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setRightPaneMode("ask")}
+                    className={clsx(
+                      "inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition",
+                      rightPaneMode === "ask"
+                        ? "bg-panel text-accent shadow-sm"
+                        : "text-muted hover:text-ink",
+                    )}
+                    title="Ask Paper Intelligence grounded questions about this draft"
+                  >
+                    <Sparkles size={11} /> Ask
+                  </button>
                 </div>
-                <div className="min-h-0 flex-1">
+                <div className="flex min-h-0 flex-1 flex-col">
                   {rightPaneMode === "compiled" ? (
                     <PdfPreview
                       pdfPath={ws.result?.pdfPath ?? null}
@@ -1704,7 +1758,7 @@ export function Workspace() {
                       compiling={ws.compileStatus === "running"}
                       onPageStats={setPdfStats}
                     />
-                  ) : (
+                  ) : rightPaneMode === "reference" ? (
                     <ReferencePdfPane
                       items={items}
                       linkedPapers={linkedPapers}
@@ -1713,6 +1767,20 @@ export function Workspace() {
                       onInsertCite={(key) => {
                         editor.current?.insert(`\\cite{${key}}`);
                         editor.current?.focus();
+                      }}
+                    />
+                  ) : (
+                    <AskPanel
+                      key={project.id}
+                      scope={projectScope}
+                      title={project.title}
+                      hasUnsavedEdits={hasUnsavedEdits}
+                      onEnsureIndexed={ensureProjectIndexed}
+                      onJumpToCitation={(c) => void jumpToProjectCitation(c)}
+                      onInsertCitationQuote={(c) => {
+                        editor.current?.insert(c.text);
+                        editor.current?.focus();
+                        toast.success("Inserted passage into editor");
                       }}
                     />
                   )}

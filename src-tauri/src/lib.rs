@@ -192,7 +192,7 @@ pub fn run() {
             github_commands::github_diff_commits,
             github_commands::github_generate_revision_diff_pdf,
             github_commands::github_restore_commit,
-            // M10 Paper Intelligence (Phase 1: setup)
+            // M10 Paper Intelligence (Phases 1-3: setup, PDF & Editor Q&A)
             assistant_commands::assistant_get_status,
             assistant_commands::assistant_profile_device,
             assistant_commands::assistant_propose_ceiling,
@@ -210,6 +210,12 @@ pub fn run() {
             assistant_commands::assistant_hf_auth_status,
             assistant_commands::assistant_set_hf_token,
             assistant_commands::assistant_clear_hf_token,
+            assistant_commands::assistant_index_paper,
+            assistant_commands::assistant_reindex_project,
+            assistant_commands::assistant_index_status,
+            assistant_commands::assistant_ask,
+            assistant_commands::assistant_list_chat,
+            assistant_commands::assistant_clear_chat,
         ])
         .build(tauri::generate_context!())
         .expect("error while building PreReviseResearch");
