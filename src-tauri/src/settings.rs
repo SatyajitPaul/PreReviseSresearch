@@ -25,6 +25,8 @@ pub struct Settings {
     pub compile_on_save: bool,
     pub editor_font_size: u32,
     pub vim_mode: bool,
+    /// M10. Owned by the assistant_* commands; `merged_from_ui` keeps the stored value.
+    pub paper_intelligence: crate::assistant::types::PaperIntelligenceSettings,
 }
 
 impl Default for Settings {
@@ -37,6 +39,7 @@ impl Default for Settings {
             compile_on_save: true,
             editor_font_size: 14,
             vim_mode: false,
+            paper_intelligence: Default::default(),
         }
     }
 }
@@ -167,6 +170,18 @@ impl Settings {
         }
         fs::write(p, serde_json::to_string_pretty(self)?)?;
         Ok(())
+    }
+
+    /// Apply settings sent by the Settings page: take every UI-editable field from `incoming`
+    /// but keep the fields the UI must not clobber (library path, recent libraries and the
+    /// Paper Intelligence block, which only the assistant_* commands change).
+    pub fn merged_from_ui(&self, incoming: Settings) -> Settings {
+        Settings {
+            library_path: self.library_path.clone(),
+            recent_libraries: self.recent_libraries.clone(),
+            paper_intelligence: self.paper_intelligence.clone(),
+            ..incoming
+        }
     }
 
     pub fn remember_library(&mut self, root: &str) {

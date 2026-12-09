@@ -77,6 +77,8 @@ export interface Settings {
   compileOnSave: boolean;
   editorFontSize: number;
   vimMode: boolean;
+  /** M10. Owned by the assistant_* commands; save_settings ignores changes to it. */
+  paperIntelligence: PaperIntelligenceSettings;
 }
 
 export interface OpenCheck {
@@ -676,4 +678,246 @@ export interface PdfAnnotExportResult {
   annotationsWritten: number;
   pagesUpdated: number;
   bytesWritten: number;
+}
+
+// ---------------------------------------------------------------------------
+// M10 Paper Intelligence (mirrors src-tauri/src/assistant/types.rs; contract §16)
+// ---------------------------------------------------------------------------
+
+export type CeilingMode = "eco" | "balanced" | "performance";
+
+export interface Ceiling {
+  ramGb: number;
+  threads: number;
+  gpu: boolean;
+  diskGb: number;
+  mode: CeilingMode;
+}
+
+export type GpuKind = "appleMetal" | "discrete" | "integrated" | "none" | "unknown";
+
+export interface HardwareFingerprint {
+  hash: string;
+  totalRamGb: number;
+  physicalCores: number;
+  gpuKind: GpuKind;
+}
+
+export interface RuntimePlan {
+  ctxSize: number;
+  threads: number;
+  gpuLayers: number;
+  batchSize: number;
+  parallel: number;
+}
+
+export interface Calibration {
+  modelId: string;
+  tokensPerSecond: number;
+  promptTokensPerSecond: number;
+  peakRamGb: number;
+  plan: RuntimePlan;
+  measuredAt: string;
+}
+
+export interface PaperIntelligenceSettings {
+  enabled: boolean;
+  mode: CeilingMode;
+  setupCeiling: Ceiling | null;
+  ceiling: Ceiling | null;
+  hardwareFingerprint: HardwareFingerprint | null;
+  setupComplete: boolean;
+  generatorModelId: string | null;
+  embedderModelId: string | null;
+  runtimeId: string | null;
+  calibration: Calibration | null;
+}
+
+export interface GpuInfo {
+  kind: GpuKind;
+  name: string | null;
+  vramGb: number | null;
+}
+
+export type DeviceClass = "appleSilicon" | "windowsGpu" | "windowsCpu" | "unsupported";
+
+export interface DeviceProfile {
+  os: string;
+  arch: string;
+  cpuBrand: string;
+  physicalCores: number;
+  logicalCores: number;
+  avx2: boolean;
+  totalRamGb: number;
+  availableRamGb: number;
+  gpu: GpuInfo;
+  freeDiskGb: number;
+  onBattery: boolean | null;
+  deviceClass: DeviceClass;
+  fingerprint: HardwareFingerprint;
+}
+
+export interface CeilingProposal {
+  ceiling: Ceiling;
+  reserveGb: number;
+  isMaximum: boolean;
+  warning: string | null;
+}
+
+export type ModelRole = "generator" | "embedder";
+export type Capability = "text" | "embeddings" | "vision";
+
+export interface Requirements {
+  ramGb: number;
+  vramGb: number | null;
+  diskGb: number;
+}
+
+export interface BenchmarkSource {
+  name: string;
+  url: string;
+  date: string;
+}
+
+export type QualityLabel = "basic" | "good" | "better" | "best";
+export type QualityBasis = "benchmarks" | "sizeOnly";
+
+export interface QualityEstimate {
+  label: QualityLabel;
+  paramsB: number;
+  quant: string;
+  sources: BenchmarkSource[];
+  basis: QualityBasis;
+}
+
+export interface ModelSupport {
+  supported: boolean;
+  reason: string | null;
+}
+
+export interface SpeedEstimate {
+  minTps: number;
+  maxTps: number;
+  measured: boolean;
+}
+
+export interface ModelCard {
+  id: string;
+  name: string;
+  role: ModelRole;
+  capabilities: Capability[];
+  license: string;
+  officialSource: string;
+  sizeBytes: number;
+  downloadBytes: number;
+  requirements: Requirements;
+  quality: QualityEstimate;
+  speed: SpeedEstimate | null;
+  indexSecondsEstimate: number | null;
+  support: ModelSupport;
+  installed: boolean;
+  recommended: boolean;
+}
+
+export interface ModelList {
+  catalogVersion: string;
+  deviceClass: DeviceClass;
+  recommendedId: string | null;
+  models: ModelCard[];
+}
+
+export interface CalibrationResult {
+  calibration: Calibration;
+  supported: boolean;
+  suggestion: string | null;
+  message: string;
+}
+
+export type AssistantState =
+  | "off"
+  | "needsSetup"
+  | "downloading"
+  | "calibrating"
+  | "ready"
+  | "safeMode"
+  | "paused"
+  | "error";
+
+export type SafeModeReason =
+  | "deviceBelowMinimum"
+  | "hardwareChanged"
+  | "modelExceedsCeiling"
+  | "unsupportedPlatform"
+  | "repeatedFailures";
+
+export type JobKind = "download" | "calibrate" | "index";
+export type JobPhase = "running" | "done" | "cancelled" | "error";
+
+/** Payload of the `assistant://progress` event. */
+export interface JobProgress {
+  jobId: string;
+  kind: JobKind;
+  phase: JobPhase;
+  label: string;
+  targetId: string | null;
+  doneBytes: number;
+  totalBytes: number;
+  error: string | null;
+}
+
+/** Returned by assistant_get_status and emitted as `assistant://state`. */
+export interface AssistantStatus {
+  enabled: boolean;
+  setupComplete: boolean;
+  state: AssistantState;
+  safeModeReason: SafeModeReason | null;
+  mode: CeilingMode;
+  ceiling: Ceiling | null;
+  setupCeiling: Ceiling | null;
+  generatorModelId: string | null;
+  embedderModelId: string | null;
+  runtimeInstalled: boolean;
+  installedModelIds: string[];
+  calibration: Calibration | null;
+  activeJob: JobProgress | null;
+  catalogVersion: string;
+  policyVersion: string;
+  diskUsedBytes: number;
+}
+
+export type RemoveScope = "models" | "index" | "all";
+
+export const ASSISTANT_EVENTS = {
+  progress: "assistant://progress",
+  state: "assistant://state",
+  token: "assistant://token",
+  answer: "assistant://answer",
+} as const;
+
+// Pro-readiness seams (§2.1) — used from Phase 2.
+export type ProviderKind = "local" | "cloud";
+export type EvidenceKind = "sentence" | "figure";
+export interface Evidence {
+  id: string;
+  kind: EvidenceKind;
+  text: string;
+  page: number | null;
+  file: string | null;
+  rects: { x: number; y: number; w: number; h: number }[];
+  sectionPath: string | null;
+}
+export type AskScope = { kind: "paper"; itemId: number } | { kind: "project"; projectId: number };
+export interface Claim {
+  text: string;
+  evidenceIds: string[];
+}
+export type AbstainReason = "notInDocument" | "lowConfidence" | "conflictingEvidence" | "figureUnreadable";
+export interface AnswerResult {
+  answerable: boolean;
+  claims: Claim[];
+  confidence: number;
+  abstained: boolean;
+  abstainReason: AbstainReason | null;
+  indexVersion: number;
+  provider: ProviderKind;
 }

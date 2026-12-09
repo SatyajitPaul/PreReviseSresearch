@@ -43,14 +43,8 @@ pub fn get_settings(state: State<AppState>) -> AppResult<Settings> {
 #[tauri::command]
 pub fn save_settings(state: State<AppState>, settings: Settings) -> AppResult<Settings> {
     let mut s = state.settings.lock().unwrap();
-    // Library path is owned by open/close; don't let the UI clobber it.
-    let keep_path = s.library_path.clone();
-    let keep_recent = s.recent_libraries.clone();
-    *s = Settings {
-        library_path: keep_path,
-        recent_libraries: keep_recent,
-        ..settings
-    };
+    // Library path is owned by open/close and Paper Intelligence by assistant_*; keep them.
+    *s = s.merged_from_ui(settings);
     s.save()?;
     Ok(s.clone())
 }

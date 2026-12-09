@@ -67,6 +67,15 @@ import type {
   GitHubRepoSummary,
   GitHubSyncResult,
   PdfAnnotExportResult,
+  // M10 Paper Intelligence
+  AssistantStatus,
+  Ceiling,
+  CeilingMode,
+  CeilingProposal,
+  CalibrationResult,
+  DeviceProfile,
+  ModelList,
+  RemoveScope,
 } from "./types";
 
 // Typed wrappers around Tauri commands (see src-tauri/src/commands.rs).
@@ -449,6 +458,30 @@ export const api = {
     }),
   githubRestoreCommit: (projectId: number, sha: string) =>
     invoke<Snapshot>("github_restore_commit", { projectId, sha }),
+
+  // M10 Paper Intelligence (Phase 1: setup). Progress arrives on `assistant://progress`,
+  // status changes on `assistant://state` (see ASSISTANT_EVENTS in types.ts).
+  assistantGetStatus: () => invoke<AssistantStatus>("assistant_get_status"),
+  assistantProfileDevice: () => invoke<DeviceProfile>("assistant_profile_device"),
+  assistantProposeCeiling: (mode: CeilingMode) =>
+    invoke<CeilingProposal>("assistant_propose_ceiling", { mode }),
+  assistantStartSetup: (ceiling: Ceiling) =>
+    invoke<AssistantStatus>("assistant_start_setup", { ceiling }),
+  assistantListModels: () => invoke<ModelList>("assistant_list_models"),
+  /** Starts a background download (runtime + default embedder if missing + this model). Returns the job id. */
+  assistantDownloadModel: (modelId: string) =>
+    invoke<string>("assistant_download_model", { modelId }),
+  /** Cancels (pauses) a job; a later download of the same model resumes from the partial file. */
+  assistantCancelJob: (jobId: string) => invoke<void>("assistant_cancel_job", { jobId }),
+  assistantCalibrate: (modelId: string) =>
+    invoke<CalibrationResult>("assistant_calibrate", { modelId }),
+  /** Lower-only: every field must be <= the setup maximum. */
+  assistantSetCeiling: (ceiling: Ceiling) =>
+    invoke<AssistantStatus>("assistant_set_ceiling", { ceiling }),
+  assistantResetSafeDefaults: () => invoke<AssistantStatus>("assistant_reset_safe_defaults"),
+  assistantDisable: () => invoke<AssistantStatus>("assistant_disable"),
+  assistantRemoveData: (scope: RemoveScope) =>
+    invoke<AssistantStatus>("assistant_remove_data", { scope }),
 };
 
 export function errorMessage(e: unknown): string {

@@ -2,7 +2,7 @@
 
 **Start here in a new chat.** This file holds the source of truth for what is built, what is left, and how to continue. Read `CLAUDE.md` first for commands, environment workarounds and the **team workflow**: lead (main session) plus the `backend-dev`, `frontend-dev` and `test-engineer` agents working in parallel git worktrees. Every feature-sized task must use that workflow.
 
-Last updated: 2026-12-06.
+Last updated: 2026-12-09.
 
 ---
 
@@ -19,6 +19,7 @@ Last updated: 2026-12-06.
 | M7 | Submission and revision tracker: Kanban, review rounds, comment splitter, response letter, git snapshots (private `.prr-snapshots/`), deadline notifications | ✅ Done | Contract: `docs/contracts/m7-tracker.md`. **Not yet clicked through by the user in the real app.** |
 | M8 | App icon, auto-updater, release CI (macOS + Windows) | ✅ Done | v0.1.3 published with signed latest.json for all 3 platforms. End-to-end update test still pending (§2 step 4). |
 | M9 | v0.1.6: Editor Snapshot button, Smart Find & Replace, Problems fix suggestions + jump, bidirectional Paper ↔ Manuscript relations, Offline Hybrid AI Detector (TF-IDF + 8-family stylometry + Logistic Regression + Pro Humanize placeholder), Tracker Research Hub (Notes, Brainstorm, Discussion, Related Papers, Checklist) | ✅ Done | Contract: `docs/contracts/m9-research-hub.md`. Migration V4. |
+| M10 | Paper Intelligence (free, local-only, opt-in AI): ask questions about a paper in the Reader or your own LaTeX draft in the Editor and get answers with exact, clickable quotes, or no answer when it isn't confident. Runs a local model (`llama-server` sidecar) inside a resource ceiling set at first-run setup; off by default, fully offline once the model is downloaded | 📝 Planned (Phase 0) | Contract: `docs/contracts/m10-paper-intelligence.md`. Free v1 = Phases 0–4 (setup, Reader answers, Editor index, resource control); figures and vision in v1.1. Migration V6. No plan checks. |
 
 Tests after M7: **159 Rust** (1 ignored manual test), **208 Vitest**, clippy `-D warnings` clean, `tsc` clean.
 
@@ -119,7 +120,7 @@ Tests after M7: **159 Rust** (1 ignored manual test), **208 Vitest**, clippy `-D
   - Unused template files `src/App.css`, `src/assets/react.svg`, `public/tauri.svg`, `public/vite.svg`.
   - Old agent worktrees under `.claude/worktrees/` (about 1.3 GB, all merged). Remove with `git worktree remove <path>` after asking the user. Some hold untracked scratch files whose deletion was held by permissions.
   - `src-tauri/target-agents/`, an APFS clone of the build cache that agents use. Keep it for the team workflow.
-- **Out of scope by user decision:** AI features (v1 is "No AI") and Linux builds.
+- **AI scope by user decision (updated 2026-12-09):** local, opt-in AI that runs on the user's machine is in scope (M9 AI Detector, M10 Paper Intelligence). Cloud AI and Linux builds are out of scope.
 
 ---
 
@@ -152,6 +153,7 @@ PreReviseResearch v0.1.6+ already unifies **Library + PDF Reader + LaTeX Editor 
 | **Personal Writing Baseline Calibration** *(Skipped by design)* | Intentionally kept universal (no personal baseline tuning) so manuscripts are screened against standard submission AI detectors consistently. | 100% offline | — | — |
 | **Humanize & Academic Polish (Pro / BYOK / Local Ollama)** *(Deferred — Pro)* | Turn `Humanize (Pro · Soon)` into a side-by-side diff rewriter preserving `\cite{}`, `$math$`, and technical accuracy — supporting PreReviseResearch Pro, BYOK (Claude/OpenAI/Gemini), or 100% local Ollama. | Hybrid (local Ollama or cloud Pro) | High | 2–4 days (BYOK/Ollama) / 1–2 wks (full Pro billing/auth) |
 | **"Reviewer 2" Pre-Submission Simulator (Pro / BYOK)** *(Deferred — Pro)* | Generates a realistic mock peer review (Strengths, Weaknesses, Missing Baselines, Clarity) straight into a "Mock Review" round in Tracker to catch methodology gaps before submission. | Hybrid (local Ollama or cloud Pro) | Medium–High | 1.5–3 days / 1–1.5 wks |
+| **Paper Intelligence — local Q&A for papers and drafts** *(📝 Planned — M10, Free)* | Ask "what dataset did they use?" in the Reader or "where do I define X?" in the Editor; answers cite exact quotes that jump to the page or line, and it says "not in the document" instead of guessing. Runs a local model within a ceiling set once at setup. | 100% offline after one model download; never exceeds the device ceiling | High | ~2–3 wks with AI team (Phases 0–4) |
 | **Library-Grounded Claim Citation Finder** *(✅ Done)* | Highlight a sentence in a draft → searches local Library FTS5 + weighted fields to recommend which saved papers support the claim. | 100% offline (BM25/FTS5) | Medium | 1–2 days / 4–6 days |
 
 ### 5.4 Capture, Sync & Collaboration

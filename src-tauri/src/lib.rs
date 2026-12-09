@@ -1,4 +1,5 @@
 mod ai_detector;
+mod assistant;
 mod commands;
 mod db;
 mod error;
