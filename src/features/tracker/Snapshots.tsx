@@ -12,7 +12,7 @@ import {
   RotateCcw,
   Users,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Button, Dialog, EmptyState, Input, Select } from "@/components/ui";
 import { toast } from "@/components/toast";
 import {
@@ -33,7 +33,10 @@ import type { Project } from "@/lib/types";
 import { formatTimestamp } from "./dates";
 import { DiffViewer } from "./DiffViewer";
 import { GitRemotePanel } from "./GitRemotePanel";
-import { RevisionDiffDialog } from "./RevisionDiffDialog";
+
+const RevisionDiffDialog = lazy(() =>
+  import("./RevisionDiffDialog").then((m) => ({ default: m.RevisionDiffDialog })),
+);
 
 const CURRENT = "__current__";
 
@@ -566,24 +569,28 @@ export function Snapshots({ project }: { project: Project }) {
         )}
       </Dialog>
 
-      <RevisionDiffDialog
-        open={diffPdfOpen}
-        projectId={project.id}
-        source={fromItem?.source ?? "local"}
-        fromCommit={fromItem?.id ?? null}
-        fromLabel={
-          fromItem
-            ? `${fromItem.authorName} · ${fromItem.shortId} (${fromItem.title})`
-            : "Snapshot"
-        }
-        toCommit={toItem ? toItem.id : null}
-        toLabel={
-          toItem
-            ? `${toItem.authorName} · ${toItem.shortId} (${toItem.title})`
-            : "Current files"
-        }
-        onClose={() => setDiffPdfOpen(false)}
-      />
+      {diffPdfOpen && (
+        <Suspense fallback={null}>
+          <RevisionDiffDialog
+            open={diffPdfOpen}
+            projectId={project.id}
+            source={fromItem?.source ?? "local"}
+            fromCommit={fromItem?.id ?? null}
+            fromLabel={
+              fromItem
+                ? `${fromItem.authorName} · ${fromItem.shortId} (${fromItem.title})`
+                : "Snapshot"
+            }
+            toCommit={toItem ? toItem.id : null}
+            toLabel={
+              toItem
+                ? `${toItem.authorName} · ${toItem.shortId} (${toItem.title})`
+                : "Current files"
+            }
+            onClose={() => setDiffPdfOpen(false)}
+          />
+        </Suspense>
+      )}
 
       <SharePaperModal
         open={shareOpen}

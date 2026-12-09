@@ -117,14 +117,17 @@ export const useCollections = () =>
 /** Invalidate everything that depends on library contents. */
 export function useRefreshLibrary() {
   const qc = useQueryClient();
-  return () =>
-    Promise.all([
-      qc.invalidateQueries({ queryKey: ["items"] }),
-      qc.invalidateQueries({ queryKey: ["item"] }),
-      qc.invalidateQueries({ queryKey: keys.tags }),
-      qc.invalidateQueries({ queryKey: keys.collections }),
-      qc.invalidateQueries({ queryKey: keys.library }),
-    ]);
+  return useCallback(
+    () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: ["items"] }),
+        qc.invalidateQueries({ queryKey: ["item"] }),
+        qc.invalidateQueries({ queryKey: keys.tags }),
+        qc.invalidateQueries({ queryKey: keys.collections }),
+        qc.invalidateQueries({ queryKey: keys.library }),
+      ]),
+    [qc],
+  );
 }
 
 export function useSaveSettings() {

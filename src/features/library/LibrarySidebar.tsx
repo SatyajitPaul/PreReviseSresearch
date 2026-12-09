@@ -14,7 +14,7 @@ import {
   Pencil,
   CircleDot,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { toast } from "@/components/toast";
 import { api, errorMessage } from "@/lib/ipc";
 import {
@@ -29,6 +29,52 @@ import { useLibraryUi, type View } from "./store";
 
 function sameView(a: View, b: View) {
   return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function SidebarRow({
+  v,
+  currentView,
+  onSelect,
+  icon,
+  label,
+  count,
+  extra,
+  onDrop,
+  dropCollectionId,
+  isDropTarget,
+}: {
+  v: View;
+  currentView: View;
+  onSelect: (v: View) => void;
+  icon: React.ReactNode;
+  label: string;
+  count?: number;
+  extra?: React.ReactNode;
+  onDrop?: (e: React.DragEvent) => void;
+  dropCollectionId?: number;
+  isDropTarget?: boolean;
+}) {
+  return (
+    <div
+      data-collection-drop={dropCollectionId}
+      className={clsx(
+        "group flex h-7 cursor-default items-center gap-2 rounded-md px-2 text-[13px] transition-colors",
+        isDropTarget
+          ? "ring-2 ring-accent bg-accent-soft text-accent font-medium"
+          : sameView(currentView, v)
+            ? "bg-accent-soft text-accent font-medium"
+            : "hover:bg-line/40",
+      )}
+      onClick={() => onSelect(v)}
+      onDragOver={onDrop ? (e) => e.preventDefault() : undefined}
+      onDrop={onDrop}
+    >
+      <span className="shrink-0 opacity-80">{icon}</span>
+      <span className="flex-1 truncate">{label}</span>
+      {extra}
+      {count != null && <span className="text-[11px] text-muted">{count}</span>}
+    </div>
+  );
 }
 
 export function LibrarySidebar() {
@@ -50,11 +96,15 @@ export function LibrarySidebar() {
   const refresh = useRefreshLibrary();
   const [newName, setNewName] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ id: number; name: string } | null>(null);
+  const submittingCreate = useRef(false);
+  const submittingRename = useRef(false);
 
   async function createCollection() {
+    if (submittingCreate.current) return;
     const name = newName?.trim();
     setNewName(null);
     if (!name) return;
+    submittingCreate.current = true;
     try {
       const id = await api.createCollection(name);
       if (selected.length) await api.addToCollection(id, selected);
@@ -62,24 +112,36 @@ export function LibrarySidebar() {
       setView({ kind: "collection", id });
     } catch (e) {
       toast.error(errorMessage(e));
+    } finally {
+      submittingCreate.current = false;
     }
   }
 
   async function rename() {
-    if (!renaming) return;
+    if (submittingRename.current || !renaming) return;
     const { id, name } = renaming;
     setRenaming(null);
-    if (name.trim()) {
+    if (!name.trim()) return;
+    submittingRename.current = true;
+    try {
       await api.renameCollection(id, name);
       await refresh();
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      submittingRename.current = false;
     }
   }
 
   async function remove(id: number, name: string) {
     if (!window.confirm(`Delete collection "${name}"? Items stay in your library.`)) return;
-    await api.deleteCollection(id);
-    if (view.kind === "collection" && view.id === id) setView({ kind: "all" });
-    await refresh();
+    try {
+      await api.deleteCollection(id);
+      if (view.kind === "collection" && view.id === id) setView({ kind: "all" });
+      await refresh();
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
   }
 
   // Accept item drags from the table onto collections (HTML5 fallback alongside pointer drag).
@@ -97,59 +159,23 @@ export function LibrarySidebar() {
     }
   }
 
-  const Row = ({
-    v,
-    icon,
-    label,
-    count,
-    extra,
-    onDrop,
-    dropCollectionId,
-    isDropTarget,
-  }: {
-    v: View;
-    icon: React.ReactNode;
-    label: string;
-    count?: number;
-    extra?: React.ReactNode;
-    onDrop?: (e: React.DragEvent) => void;
-    dropCollectionId?: number;
-    isDropTarget?: boolean;
-  }) => (
-    <div
-      data-collection-drop={dropCollectionId}
-      className={clsx(
-        "group flex h-7 cursor-default items-center gap-2 rounded-md px-2 text-[13px] transition-colors",
-        isDropTarget
-          ? "ring-2 ring-accent bg-accent-soft text-accent font-medium"
-          : sameView(view, v)
-            ? "bg-accent-soft text-accent font-medium"
-            : "hover:bg-line/40",
-      )}
-      onClick={() => setView(v)}
-      onDragOver={onDrop ? (e) => e.preventDefault() : undefined}
-      onDrop={onDrop}
-    >
-      <span className="shrink-0 opacity-80">{icon}</span>
-      <span className="flex-1 truncate">{label}</span>
-      {extra}
-      {count != null && <span className="text-[11px] text-muted">{count}</span>}
-    </div>
-  );
-
   return (
     <aside className="flex w-56 shrink-0 flex-col overflow-y-auto border-r border-line bg-sunken/60 px-2 py-3">
-      <Row v={{ kind: "all" }} icon={<LibraryIcon size={14} />} label="All items" />
-      <Row v={{ kind: "unfiled" }} icon={<Inbox size={14} />} label="Unfiled" />
+      <SidebarRow currentView={view} onSelect={setView} v={{ kind: "all" }} icon={<LibraryIcon size={14} />} label="All items" />
+      <SidebarRow currentView={view} onSelect={setView} v={{ kind: "unfiled" }} icon={<Inbox size={14} />} label="Unfiled" />
 
       <Heading>Reading</Heading>
-      <Row v={{ kind: "status", status: "unread" }} icon={<Circle size={14} />} label="To read" />
-      <Row
+      <SidebarRow currentView={view} onSelect={setView} v={{ kind: "status", status: "unread" }} icon={<Circle size={14} />} label="To read" />
+      <SidebarRow
+        currentView={view}
+        onSelect={setView}
         v={{ kind: "status", status: "reading" }}
         icon={<CircleDot size={14} />}
         label="Reading"
       />
-      <Row
+      <SidebarRow
+        currentView={view}
+        onSelect={setView}
         v={{ kind: "status", status: "read" }}
         icon={<BookOpenCheck size={14} />}
         label="Read"
@@ -158,15 +184,19 @@ export function LibrarySidebar() {
       {projects.length > 0 && (
         <>
           <Heading>Used in writing</Heading>
-          <Row
+          <SidebarRow
+            currentView={view}
+            onSelect={setView}
             v={{ kind: "used" }}
             icon={<Link2 size={14} />}
             label="Cited / linked papers"
             count={usage.length}
           />
           {projects.map((p) => (
-            <Row
+            <SidebarRow
               key={p.id}
+              currentView={view}
+              onSelect={setView}
               v={{ kind: "project", id: p.id }}
               icon={<PenLine size={13} />}
               label={p.title}
@@ -199,13 +229,18 @@ export function LibrarySidebar() {
             onChange={(e) => setRenaming({ id: c.id, name: e.target.value })}
             onBlur={rename}
             onKeyDown={(e) => {
-              if (e.key === "Enter") rename();
+              if (e.key === "Enter") {
+                e.preventDefault();
+                void rename();
+              }
               if (e.key === "Escape") setRenaming(null);
             }}
           />
         ) : (
-          <Row
+          <SidebarRow
             key={c.id}
+            currentView={view}
+            onSelect={setView}
             v={{ kind: "collection", id: c.id }}
             icon={<Folder size={14} />}
             label={c.name}
@@ -229,7 +264,7 @@ export function LibrarySidebar() {
                   title="Delete collection"
                   onClick={(e) => {
                     e.stopPropagation();
-                    remove(c.id, c.name);
+                    void remove(c.id, c.name);
                   }}
                   className="text-muted hover:text-danger"
                 >
@@ -249,7 +284,10 @@ export function LibrarySidebar() {
           onChange={(e) => setNewName(e.target.value)}
           onBlur={createCollection}
           onKeyDown={(e) => {
-            if (e.key === "Enter") createCollection();
+            if (e.key === "Enter") {
+              e.preventDefault();
+              void createCollection();
+            }
             if (e.key === "Escape") setNewName(null);
           }}
         />
@@ -262,8 +300,10 @@ export function LibrarySidebar() {
 
       {tags.length > 0 && <Heading>Tags</Heading>}
       {tags.map((t) => (
-        <Row
+        <SidebarRow
           key={t.id}
+          currentView={view}
+          onSelect={setView}
           v={{ kind: "tag", name: t.name }}
           icon={<Hash size={14} />}
           label={t.name}

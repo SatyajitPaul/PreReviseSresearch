@@ -170,6 +170,7 @@ fn model<'a>(c: &'a Catalog, id: &str) -> &'a CatalogModel {
         .unwrap_or_else(|| panic!("model {id} in catalog"))
 }
 
+const Q06: &str = "qwen3-0.6b-q4km";
 const Q15: &str = "qwen2.5-1.5b-instruct-q4km";
 const Q17: &str = "qwen3-1.7b-q8";
 const Q4: &str = "qwen3-4b-q4km";
@@ -939,12 +940,13 @@ fn quality_benchmark_basis_when_score_present() {
 fn quality_labels_for_bundled_models() {
     let c = cat();
     let lab = |id: &str| quality::estimate(&model(&c, id).quality, &c.quality_rubric);
+    assert_eq!(lab(Q06).label, QualityLabel::Basic);
     assert_eq!(lab(Q15).label, QualityLabel::Basic);
     assert_eq!(lab(Q17).label, QualityLabel::Basic);
     assert_eq!(lab(Q4).label, QualityLabel::Good);
     assert_eq!(lab(Q8).label, QualityLabel::Better);
     assert_eq!(lab(Q14).label, QualityLabel::Best);
-    for id in [Q15, Q17, Q4, Q8, Q14] {
+    for id in [Q06, Q15, Q17, Q4, Q8, Q14] {
         assert_eq!(
             lab(id).basis,
             QualityBasis::SizeOnly,
@@ -965,8 +967,9 @@ fn quality_labels_for_bundled_models() {
 fn bundled_catalog_parses() {
     let c = cat();
     assert!(!c.catalog_version.is_empty());
-    assert_eq!(c.models.len(), 6);
+    assert_eq!(c.models.len(), 7);
     assert_eq!(c.runtimes.len(), 6);
+    assert!(c.models.iter().any(|m| m.id == STARTER_MODEL_ID));
 }
 
 #[test]
@@ -1312,7 +1315,7 @@ fn card<'a>(l: &'a ModelList, id: &str) -> &'a ModelCard {
 fn model_list_order_generators_by_params_then_embedders() {
     let c = cat();
     let l = catalog::model_list(&c, &mac16_balanced(), &mac16(), &[], false, None);
-    assert_eq!(ids(&l), vec![Q15, Q17, Q4, Q8, Q14, EMB]);
+    assert_eq!(ids(&l), vec![Q06, Q15, Q17, Q4, Q8, Q14, EMB]);
     assert_eq!(l.catalog_version, c.catalog_version);
     assert_eq!(l.device_class, DeviceClass::AppleSilicon);
     for card in &l.models {
@@ -1343,7 +1346,7 @@ fn model_list_order_is_by_params_not_catalog_order() {
     let mut c = cat();
     c.models.reverse();
     let l = catalog::model_list(&c, &mac16_balanced(), &mac16(), &[], false, None);
-    assert_eq!(ids(&l), vec![Q15, Q17, Q4, Q8, Q14, EMB]);
+    assert_eq!(ids(&l), vec![Q06, Q15, Q17, Q4, Q8, Q14, EMB]);
 }
 
 #[test]
@@ -1378,10 +1381,10 @@ fn model_list_recommended_falls_back_to_largest_supported() {
 #[test]
 fn model_list_recommended_none_when_nothing_fits() {
     let c = cat();
-    // 1 GB RAM: only the embedder (0.5) fits, which is never a recommendation.
+    // 0.5 GB RAM: only the embedder (0.5) fits, which is never a recommendation.
     let l = catalog::model_list(
         &c,
-        &ceil(1.0, 1, false, 8.0, CeilingMode::Eco),
+        &ceil(0.5, 1, false, 8.0, CeilingMode::Eco),
         &mac8(),
         &[],
         false,
@@ -1394,6 +1397,40 @@ fn model_list_recommended_none_when_nothing_fits() {
     assert_eq!(l.recommended_id, None);
     assert_eq!(l.device_class, DeviceClass::Unsupported);
     assert!(l.models.iter().all(|m| !m.support.supported));
+}
+
+#[test]
+fn four_gb_ram_device_supports_and_recommends_starter_model() {
+    let c = cat();
+    // Typical 4 GB Windows laptop (3.7 GB usable after integrated GPU carve-out, dual-core CPU).
+    let low_end = profile(
+        "windows",
+        "x86_64",
+        3.7,
+        2,
+        GpuInfo {
+            kind: GpuKind::Integrated,
+            name: Some("Intel UHD Graphics".into()),
+            vram_gb: Some(0.3),
+        },
+        30.0,
+        DeviceClass::WindowsCpu,
+    );
+    let bal = ceiling::propose(&low_end, CeilingMode::Balanced);
+    assert!(bal.reserve_gb >= 1.75, "keeps OS reserve on 4 GB machine: {}", bal.reserve_gb);
+    assert_eq!(bal.ceiling.ram_gb, 1.0, "Balanced on 4 GB machine gets 1.0 GB RAM ceiling");
+    assert!(!bal.ceiling.gpu, "Integrated GPU stays CPU-only");
+
+    let list = catalog::model_list(&c, &bal.ceiling, &low_end, &[], false, None);
+    assert_eq!(list.recommended_id.as_deref(), Some(Q06));
+    assert!(card(&list, Q06).support.supported);
+    assert!(!card(&list, Q15).support.supported);
+
+    let starter = model(&c, Q06);
+    let plan = runtime::plan_for_device(starter, &bal.ceiling, &low_end);
+    assert_eq!(plan.ctx_size, 1024, "low-RAM ceiling caps ctx_size to 1024");
+    assert_eq!(plan.batch_size, 128, "low-RAM ceiling caps batch_size to 128");
+    assert_eq!(plan.gpu_layers, 0);
 }
 
 #[test]
@@ -1678,7 +1715,11 @@ fn next_smaller_supported_steps_down() {
         catalog::next_smaller_supported(&c, Q17, &b, &p).as_deref(),
         Some(Q15)
     );
-    assert_eq!(catalog::next_smaller_supported(&c, Q15, &b, &p), None);
+    assert_eq!(
+        catalog::next_smaller_supported(&c, Q15, &b, &p).as_deref(),
+        Some(Q06)
+    );
+    assert_eq!(catalog::next_smaller_supported(&c, Q06, &b, &p), None);
 }
 
 #[test]
@@ -1691,8 +1732,14 @@ fn next_smaller_supported_skips_unsupported_and_never_returns_embedder() {
         catalog::next_smaller_supported(&c, Q8, &small, &p).as_deref(),
         Some(Q15)
     );
-    // 1 GB RAM: no generator fits (the embedder does, but is not a generator).
-    let tiny = ceil(1.0, 1, false, 4.0, CeilingMode::Eco);
+    // 1 GB RAM: only the 0.6B starter model fits.
+    let one_gb = ceil(1.0, 1, false, 4.0, CeilingMode::Eco);
+    assert_eq!(
+        catalog::next_smaller_supported(&c, Q8, &one_gb, &p).as_deref(),
+        Some(Q06)
+    );
+    // 0.5 GB RAM: no generator fits (the embedder does, but is not a generator).
+    let tiny = ceil(0.5, 1, false, 4.0, CeilingMode::Eco);
     assert_eq!(catalog::next_smaller_supported(&c, Q8, &tiny, &p), None);
     // Unknown id and unsupported platform.
     assert_eq!(
@@ -2501,6 +2548,7 @@ fn full_pi() -> PaperIntelligenceSettings {
             },
             measured_at: "2026-12-09T10:00:00Z".into(),
         }),
+        auto_download_declined: false,
     }
 }
 

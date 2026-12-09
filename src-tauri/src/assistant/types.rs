@@ -74,6 +74,10 @@ pub struct PaperIntelligenceSettings {
     /// Id of the installed runtime (catalog `runtimes[].id`).
     pub runtime_id: Option<String>,
     pub calibration: Option<Calibration>,
+    /// True once the user explicitly disabled Paper Intelligence or deleted all data,
+    /// preventing automatic background download of the starter model.
+    #[serde(default)]
+    pub auto_download_declined: bool,
 }
 
 // ---------------------------------------------------------------------------

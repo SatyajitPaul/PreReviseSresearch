@@ -30,16 +30,21 @@ pub struct LockConflict {
 }
 
 fn hostname() -> String {
-    std::env::var("HOSTNAME")
-        .or_else(|_| std::env::var("COMPUTERNAME"))
-        .unwrap_or_else(|_| {
-            std::process::Command::new("hostname")
-                .output()
-                .ok()
-                .and_then(|o| String::from_utf8(o.stdout).ok())
-                .map(|s| s.trim().to_string())
-                .unwrap_or_else(|| "unknown".into())
-        })
+    static HOST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    HOST.get_or_init(|| {
+        std::env::var("HOSTNAME")
+            .or_else(|_| std::env::var("COMPUTERNAME"))
+            .unwrap_or_else(|_| {
+                std::process::Command::new("hostname")
+                    .output()
+                    .ok()
+                    .and_then(|o| String::from_utf8(o.stdout).ok())
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "unknown".into())
+            })
+    })
+    .clone()
 }
 
 impl Library {
@@ -91,6 +96,12 @@ impl Library {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.pragma_update(None, "busy_timeout", 5000)?;
+        // Cap SQLite page cache (~8 MB) and avoid mmap/temp-in-RAM spikes on 4 GB machines.
+        conn.pragma_update(None, "cache_size", -8000)?;
+        conn.pragma_update(None, "temp_store", "FILE")?;
+        conn.pragma_update(None, "mmap_size", 0)?;
+        conn.pragma_update(None, "journal_size_limit", 33_554_432i64)?;
         migrations::migrations().to_latest(conn)?;
         Ok(())
     }

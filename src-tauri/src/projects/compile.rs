@@ -62,7 +62,29 @@ fn project_file_mapper(root: &Path) -> impl Fn(&str) -> Option<String> + '_ {
         }
         let as_path = Path::new(n);
         let rel = if as_path.is_absolute() {
-            as_path.strip_prefix(root).ok()?.to_path_buf()
+            if let Ok(r) = as_path.strip_prefix(root) {
+                r.to_path_buf()
+            } else {
+                #[cfg(windows)]
+                {
+                    let root_norm = root.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+                    let n_lower = n.to_ascii_lowercase();
+                    let prefix = if root_norm.ends_with('/') {
+                        root_norm
+                    } else {
+                        format!("{root_norm}/")
+                    };
+                    if n_lower.starts_with(&prefix) {
+                        PathBuf::from(&n[prefix.len()..])
+                    } else {
+                        return None;
+                    }
+                }
+                #[cfg(not(windows))]
+                {
+                    return None;
+                }
+            }
         } else {
             as_path.to_path_buf()
         };
@@ -121,28 +143,36 @@ pub fn compile(
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS keeps 4 GB laptops responsive.
+        cmd.creation_flags(0x0800_0000 | 0x0000_4000);
     }
     let mut child = cmd
         .spawn()
         .map_err(|e| AppError::msg(format!("Could not start Tectonic: {e}")))?;
 
-    // TeX's own chatter goes to stdout; Tectonic notes/errors to stderr.
+    // Cap captured stdout/stderr at 4 MB so looping TeX macros cannot OOM a 4 GB system.
+    const MAX_LOG_BYTES: usize = 4 * 1024 * 1024;
     let mut stdout = child.stdout.take().unwrap();
     let stdout_thread = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = stdout.read_to_string(&mut s);
-        s
+        let mut buf = Vec::new();
+        let _ = stdout.by_ref().take(MAX_LOG_BYTES as u64).read_to_end(&mut buf);
+        // Drain any remaining bytes so the child never blocks on a full stdout pipe.
+        let _ = std::io::copy(&mut stdout, &mut std::io::sink());
+        String::from_utf8_lossy(&buf).into_owned()
     });
     let mut output = String::new();
     let mut engine_errors = vec![];
     for line in BufReader::new(child.stderr.take().unwrap()).lines().map_while(Result::ok) {
         if let Some(msg) = line.strip_prefix("error: ") {
-            engine_errors.push(msg.to_string());
+            if engine_errors.len() < 200 {
+                engine_errors.push(msg.to_string());
+            }
         }
         on_line(&line);
-        output.push_str(&line);
-        output.push('\n');
+        if output.len() < MAX_LOG_BYTES {
+            output.push_str(&line);
+            output.push('\n');
+        }
     }
     let status = child.wait()?;
     let tex_out = stdout_thread.join().unwrap_or_default();

@@ -74,7 +74,7 @@ export function Shell({ library }: { library: LibraryInfo }) {
       <main className="min-w-0 flex-1">
         <Outlet />
       </main>
-      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+      {paletteOpen && <CommandPalette open onClose={() => setPaletteOpen(false)} />}
     </div>
   );
 }

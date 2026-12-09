@@ -7,11 +7,20 @@ use serde_json::Value;
 use std::time::Duration;
 
 fn client(contact_email: Option<&str>) -> AppResult<reqwest::Client> {
-    // Crossref asks clients to identify themselves; the email (polite pool) is opt-in.
-    let ua = match contact_email.filter(|e| !e.is_empty()) {
-        Some(e) => format!("PreReviseResearch/0.1 (mailto:{e})"),
-        None => "PreReviseResearch/0.1".to_string(),
-    };
+    // Reuse a shared HTTP client when no custom polite-pool email is set.
+    let email = contact_email.map(str::trim).filter(|e| !e.is_empty());
+    if email.is_none() {
+        static DEFAULT_CLIENT: once_cell::sync::Lazy<Result<reqwest::Client, String>> =
+            once_cell::sync::Lazy::new(|| {
+                reqwest::Client::builder()
+                    .user_agent("PreReviseResearch/0.1")
+                    .timeout(Duration::from_secs(20))
+                    .build()
+                    .map_err(|e| e.to_string())
+            });
+        return DEFAULT_CLIENT.clone().map_err(AppError::msg);
+    }
+    let ua = format!("PreReviseResearch/0.1 (mailto:{})", email.unwrap());
     Ok(reqwest::Client::builder()
         .user_agent(ua)
         .timeout(Duration::from_secs(20))

@@ -19,13 +19,11 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { AiScoreBadge } from "@/components/AiDetectorPanel";
 import { Button, Select } from "@/components/ui";
 import { toast } from "@/components/toast";
 import { api, errorMessage } from "@/lib/ipc";
 import { itemLink } from "@/lib/format";
 import {
-  useAnalyzeItemAi,
   useCollections,
   useItem,
   useItemProjects,
@@ -82,7 +80,6 @@ function DetailInner({ id }: { id: number }) {
   const { data: allProjects = [] } = useProjects();
   const linkProject = useLinkProjectItem();
   const unlinkProject = useUnlinkProjectItem();
-  const analyzeAi = useAnalyzeItemAi(id);
   const refresh = useRefreshLibrary();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<ItemInput | null>(null);
@@ -108,8 +105,12 @@ function DetailInner({ id }: { id: number }) {
   }
 
   async function setStatus(readStatus: ReadStatus, rating = item!.rating) {
-    await api.setItemStatus(item!.id, readStatus, rating);
-    await refresh();
+    try {
+      await api.setItemStatus(item!.id, readStatus, rating);
+      await refresh();
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
   }
 
   async function attach() {
@@ -259,36 +260,6 @@ function DetailInner({ id }: { id: number }) {
         </div>
 
         <TagEditor item={item} />
-
-        {/* M9: Offline AI Detector score on PDF */}
-        {item.pdfPath && (
-          <div className="rounded-lg border border-line bg-sunken/40 p-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <Label>Offline AI detector</Label>
-              <AiScoreBadge
-                score={item.aiScore}
-                scanning={analyzeAi.isPending}
-                onClick={async () => {
-                  if (item.aiScore != null) {
-                    navigate(`/read/${item.id}?ai=1`);
-                  } else {
-                    try {
-                      await analyzeAi.mutateAsync();
-                      navigate(`/read/${item.id}?ai=1`);
-                    } catch (e) {
-                      toast.error(errorMessage(e));
-                    }
-                  }
-                }}
-              />
-            </div>
-            <p className="mt-1 text-[11px] text-muted">
-              {item.aiScore != null
-                ? "Click the score to open the PDF and highlight suspected AI-written passages."
-                : "Runs locally on CPU (TF-IDF + stylometry) with zero internet required."}
-            </p>
-          </div>
-        )}
 
         {/* M9: Bidirectional Paper <-> Written Manuscript relations */}
         <div>
@@ -501,8 +472,12 @@ function TagEditor({ item }: { item: Item }) {
   const refresh = useRefreshLibrary();
 
   async function save(tags: string[]) {
-    await api.setItemTags(item.id, tags);
-    await refresh();
+    try {
+      await api.setItemTags(item.id, tags);
+      await refresh();
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
   }
 
   const suggestions = value
@@ -580,9 +555,13 @@ function AddToCollection({ itemIds, exclude = [] }: { itemIds: number[]; exclude
       onChange={async (e) => {
         const cid = Number(e.target.value);
         if (!cid) return;
-        await api.addToCollection(cid, itemIds);
-        await refresh();
-        toast.success("Added to collection");
+        try {
+          await api.addToCollection(cid, itemIds);
+          await refresh();
+          toast.success("Added to collection");
+        } catch (err) {
+          toast.error(errorMessage(err));
+        }
       }}
     >
       <option value="">+ Add to…</option>
@@ -610,10 +589,14 @@ function BulkPanel() {
           onSubmit={async (e) => {
             e.preventDefault();
             if (!tag.trim()) return;
-            await api.addTagToItems(selected, tag);
-            setTag("");
-            await refresh();
-            toast.success(`Tagged ${selected.length} items`);
+            try {
+              await api.addTagToItems(selected, tag);
+              setTag("");
+              await refresh();
+              toast.success(`Tagged ${selected.length} items`);
+            } catch (err) {
+              toast.error(errorMessage(err));
+            }
           }}
         >
           <input
@@ -650,9 +633,13 @@ function BulkPanel() {
         variant="danger"
         onClick={async () => {
           if (!window.confirm(`Delete ${selected.length} items and their PDFs?`)) return;
-          await api.deleteItems(selected);
-          select([]);
-          await refresh();
+          try {
+            await api.deleteItems(selected);
+            select([]);
+            await refresh();
+          } catch (err) {
+            toast.error(errorMessage(err));
+          }
         }}
       >
         <Trash2 size={13} /> Delete {selected.length} items

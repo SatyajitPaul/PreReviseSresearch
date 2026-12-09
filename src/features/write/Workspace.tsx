@@ -137,6 +137,7 @@ export function Workspace() {
   const [refPdfItemId, setRefPdfItemId] = useState<number | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [activeText, setActiveText] = useState("");
+  const [styleText, setStyleText] = useState("");
   const [cursorLine, setCursorLine] = useState(1);
   const [pdfWidth, setPdfWidth] = useState(() => Number(localStorage.getItem("prr.pdfWidth")) || 46);
   const [zenShowPdf, setZenShowPdf] = useState(false);
@@ -178,6 +179,12 @@ export function Workspace() {
   filesRef.current = files.filter((f) => !f.isDir).map((f) => f.path);
   const saveTimers = useRef(new Map<string, number>());
   const compileTimer = useRef<number | null>(null);
+  const analysisTimer = useRef<number | null>(null);
+  const styleTimer = useRef<number | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  const mountedRef = useRef(true);
+  const findOpenRef = useRef(false);
+  findOpenRef.current = findOpen;
   const compiling = useRef(false);
   const compileQueued = useRef<null | "quick" | "full">(null);
   const settingsRef = useRef(settings);
@@ -201,6 +208,7 @@ export function Workspace() {
         editor.current?.show(path, content, line, flash);
         const text = editor.current?.content(path) ?? "";
         setActiveText(text);
+        setStyleText(text);
         if (path.endsWith(".tex")) labelsByFile.current.set(path, findLabels(text));
       } catch (e) {
         toast.error(errorMessage(e));
@@ -287,7 +295,11 @@ export function Workspace() {
       }
       if (content == null) return;
       await api.writeProjectFile(id, path, content);
-      useWorkspace.getState().setDirty(path, false);
+      // Only clear dirty if the user hasn't typed newer changes while the write was in flight.
+      const latestContent = editor.current?.content(path);
+      if (latestContent == null || latestContent === content) {
+        useWorkspace.getState().setDirty(path, false);
+      }
     },
     [id],
   );
@@ -323,7 +335,7 @@ export function Workspace() {
       compiling.current = false;
       const queued = compileQueued.current;
       compileQueued.current = null;
-      if (queued) compile(queued === "quick");
+      if (queued && mountedRef.current) compile(queued === "quick");
     }
   }, [id, saveAll, qc]);
 
@@ -336,8 +348,23 @@ export function Workspace() {
     (path: string, content: string) => {
       const st = useWorkspace.getState();
       if (!st.dirty[path]) st.setDirty(path, true);
-      if (path === st.active) setActiveText(content);
-      if (path.endsWith(".tex")) labelsByFile.current.set(path, findLabels(content));
+      if (path === st.active) {
+        if (findOpenRef.current) {
+          setActiveText(content);
+        } else {
+          if (analysisTimer.current) clearTimeout(analysisTimer.current);
+          analysisTimer.current = window.setTimeout(() => {
+            setActiveText(content);
+            if (path.endsWith(".tex")) labelsByFile.current.set(path, findLabels(content));
+          }, 350);
+        }
+        if (styleTimer.current) clearTimeout(styleTimer.current);
+        styleTimer.current = window.setTimeout(() => {
+          setStyleText(content);
+        }, 800);
+      } else if (path.endsWith(".tex")) {
+        labelsByFile.current.set(path, findLabels(content));
+      }
       const prev = saveTimers.current.get(path);
       if (prev) clearTimeout(prev);
       saveTimers.current.set(
@@ -345,7 +372,7 @@ export function Workspace() {
         window.setTimeout(async () => {
           try {
             await saveNow(path);
-            if (settingsRef.current?.compileOnSave) scheduleCompile();
+            if (mountedRef.current && settingsRef.current?.compileOnSave) scheduleCompile();
           } catch (e) {
             toast.error(`Couldn't save ${path}: ${errorMessage(e)}`);
           }
@@ -365,8 +392,21 @@ export function Workspace() {
     };
   }, [id]);
 
-  // Flush pending saves when leaving the workspace.
-  useEffect(() => () => void saveAll(), [saveAll]);
+  // Flush pending saves and cancel timers/listeners when leaving the workspace.
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      for (const t of saveTimers.current.values()) clearTimeout(t);
+      saveTimers.current.clear();
+      if (compileTimer.current) clearTimeout(compileTimer.current);
+      if (analysisTimer.current) clearTimeout(analysisTimer.current);
+      if (styleTimer.current) clearTimeout(styleTimer.current);
+      dragCleanupRef.current?.();
+      dragCleanupRef.current = null;
+      void saveAll();
+    };
+  }, [saveAll]);
 
   // Flush immediately before an app update installs and restarts.
   useEffect(() => {
@@ -424,10 +464,11 @@ export function Workspace() {
 
   // Drag images/files from Finder/Explorer: images go to figures/ and are inserted.
   useEffect(() => {
+    let disposed = false;
     let un: (() => void) | undefined;
     getCurrentWebview()
       .onDragDropEvent(async (ev) => {
-        if (ev.payload.type !== "drop") return;
+        if (disposed || ev.payload.type !== "drop") return;
         const inserted: string[] = [];
         for (const p of ev.payload.paths) {
           const isImage = /\.(png|jpe?g|pdf|eps|svg)$/i.test(p);
@@ -452,8 +493,14 @@ export function Workspace() {
           toast.success(`Added ${inserted.length} figure${inserted.length > 1 ? "s" : ""}`);
         }
       })
-      .then((f) => (un = f));
-    return () => un?.();
+      .then((f) => {
+        if (disposed) f();
+        else un = f;
+      });
+    return () => {
+      disposed = true;
+      un?.();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
@@ -475,8 +522,8 @@ export function Workspace() {
   );
   const words = useMemo(() => (ws.active?.endsWith(".tex") ? wordCount(activeText) : 0), [activeText, ws.active]);
   const styleIssues = useMemo(
-    () => (ws.active?.endsWith(".tex") ? auditLatexStyle(activeText) : []),
-    [activeText, ws.active],
+    () => (ws.active?.endsWith(".tex") ? auditLatexStyle(styleText) : []),
+    [styleText, ws.active],
   );
   const pageEval = useMemo(
     () => evaluatePageBudget(pdfStats, pageBudget),
@@ -691,8 +738,11 @@ export function Workspace() {
       });
 
       // Keep local disk files updated when remote peers edit so local Tectonic compile stays live.
+      // Active file edits are already delivered via CodeMirror's updateListener.
       sess.onFileUpdate((filePath, content) => {
-        onChange(filePath, content);
+        if (filePath !== useWorkspace.getState().active) {
+          onChange(filePath, content);
+        }
       });
 
       const curText = active
@@ -847,6 +897,11 @@ export function Workspace() {
   }, [id, project, qc, saveAll, snapMsg, snapshotMut]);
 
   const openFindBar = useCallback((withReplace: boolean) => {
+    const active = useWorkspace.getState().active;
+    if (active) {
+      const latest = editor.current?.content(active);
+      if (latest != null) setActiveText(latest);
+    }
     setFindSeed(editor.current?.selectedText() ?? "");
     setFindWithReplace(withReplace);
     setFindOpen(true);
@@ -890,6 +945,7 @@ export function Workspace() {
   // Splitter between editor and PDF.
   const dragSplit = (e: React.MouseEvent) => {
     e.preventDefault();
+    dragCleanupRef.current?.();
     const container = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
     let latest = pdfWidth;
     const move = (ev: MouseEvent) => {
@@ -897,11 +953,16 @@ export function Workspace() {
       latest = Math.min(75, Math.max(20, pct));
       setPdfWidth(latest);
     };
-    const up = () => {
+    const cleanup = () => {
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
+      if (dragCleanupRef.current === cleanup) dragCleanupRef.current = null;
+    };
+    const up = () => {
+      cleanup();
       localStorage.setItem("prr.pdfWidth", String(latest));
     };
+    dragCleanupRef.current = cleanup;
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
   };
@@ -1044,6 +1105,7 @@ export function Workspace() {
         </Button>
         <AiScoreBadge
           score={aiReport?.overallScore ?? project.aiScore}
+          flaggedCount={aiReport?.spans.length}
           scanning={analyzeAi.isPending}
           active={showAiPanel}
           onClick={() => {
@@ -1167,11 +1229,21 @@ export function Workspace() {
                 onDelete={async (path, isDir) => {
                   if (!window.confirm(`Delete ${isDir ? "folder" : "file"} ${path}? This cannot be undone.`)) return;
                   try {
-                    await api.deleteProjectEntry(id, path);
-                    for (const t of useWorkspace.getState().tabs) {
-                      if (t === path || t.startsWith(path + "/")) closeTab(t);
+                    const affected = useWorkspace
+                      .getState()
+                      .tabs.filter((t) => t === path || t.startsWith(path + "/"));
+                    for (const t of affected) {
+                      const timer = saveTimers.current.get(t);
+                      if (timer) clearTimeout(timer);
+                      saveTimers.current.delete(t);
+                      useWorkspace.getState().setDirty(t, false);
+                      editor.current?.forget(t);
+                      useWorkspace.getState().close(t);
                     }
+                    await api.deleteProjectEntry(id, path);
                     labelsByFile.current.delete(path);
+                    const next = useWorkspace.getState().active;
+                    if (next) void openFile(next);
                     await refreshFiles();
                   } catch (e) {
                     toast.error(errorMessage(e));

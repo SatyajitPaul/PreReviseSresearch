@@ -123,6 +123,7 @@ const Thumb = memo(function Thumb({
 }) {
   const box = useRef<HTMLButtonElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
+  const renderTaskRef = useRef<RenderTask | null>(null);
   const [visible, setVisible] = useState(false);
   const scale = THUMB_W / size.w;
   const h = size.h * scale;
@@ -145,16 +146,36 @@ const Thumb = memo(function Thumb({
     const c = canvas.current;
     if (!c || !page) return;
     if (!visible) {
+      renderTaskRef.current?.cancel();
+      renderTaskRef.current = null;
       c.width = 0;
       c.height = 0;
       return;
     }
-    const vp = page.getViewport({ scale: scale * (window.devicePixelRatio || 1) });
-    c.width = Math.floor(vp.width);
-    c.height = Math.floor(vp.height);
-    const task: RenderTask = page.render({ canvasContext: c.getContext("2d")!, viewport: vp });
-    task.promise.catch(() => {});
-    return () => task.cancel();
+    let cancelled = false;
+    const prev = renderTaskRef.current;
+    prev?.cancel();
+    (prev ? prev.promise.catch(() => {}) : Promise.resolve()).then(() => {
+      if (cancelled || !canvas.current) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const vp = page.getViewport({ scale: scale * dpr });
+      canvas.current.width = Math.max(1, Math.floor(vp.width));
+      canvas.current.height = Math.max(1, Math.floor(vp.height));
+      const task: RenderTask = page.render({
+        canvasContext: canvas.current.getContext("2d")!,
+        viewport: vp,
+      });
+      renderTaskRef.current = task;
+      task.promise
+        .catch(() => {})
+        .finally(() => {
+          if (renderTaskRef.current === task) renderTaskRef.current = null;
+        });
+    });
+    return () => {
+      cancelled = true;
+      renderTaskRef.current?.cancel();
+    };
   }, [page, scale, visible]);
 
   return (

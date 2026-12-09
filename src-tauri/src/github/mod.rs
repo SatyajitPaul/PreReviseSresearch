@@ -270,16 +270,20 @@ pub fn require_token() -> AppResult<(String, Option<GitHubUser>)> {
 // ---------- HTTP Client & GitHub API Helpers ----------
 
 fn http_client() -> AppResult<Client> {
-    let mut headers = HeaderMap::new();
-    headers.insert(USER_AGENT, HeaderValue::from_static(GITHUB_USER_AGENT));
-    headers.insert(
-        HeaderName::from_static("x-github-api-version"),
-        HeaderValue::from_static(GITHUB_API_VERSION),
-    );
-    Ok(Client::builder()
-        .default_headers(headers)
-        .timeout(Duration::from_secs(60))
-        .build()?)
+    static CLIENT: once_cell::sync::Lazy<Result<Client, String>> = once_cell::sync::Lazy::new(|| {
+        let mut headers = HeaderMap::new();
+        headers.insert(USER_AGENT, HeaderValue::from_static(GITHUB_USER_AGENT));
+        headers.insert(
+            HeaderName::from_static("x-github-api-version"),
+            HeaderValue::from_static(GITHUB_API_VERSION),
+        );
+        Client::builder()
+            .default_headers(headers)
+            .timeout(Duration::from_secs(60))
+            .build()
+            .map_err(|e| e.to_string())
+    });
+    CLIENT.clone().map_err(AppError::msg)
 }
 
 fn api_headers(token: Option<&str>) -> AppResult<HeaderMap> {

@@ -24,7 +24,19 @@ interface Props {
 
 type Zoom = "fit" | number;
 
-export function PdfPreview({
+const MAX_CANVAS_PIXELS = 8_000_000;
+
+function safeRenderScale(pageW: number, pageH: number, scale: number): number {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  let eff = scale * dpr;
+  const pixels = pageW * eff * (pageH * eff);
+  if (pixels > MAX_CANVAS_PIXELS && pixels > 0) {
+    eff *= Math.sqrt(MAX_CANVAS_PIXELS / pixels);
+  }
+  return eff;
+}
+
+export const PdfPreview = memo(function PdfPreview({
   pdfPath,
   version,
   syncTarget = null,
@@ -56,7 +68,12 @@ export function PdfPreview({
   // (Re)load the PDF whenever a compile produced a new one. Keep the old pages
   // on screen until the new document is ready, so the preview doesn't flash.
   useEffect(() => {
-    if (!pdfPath) return;
+    if (!pdfPath) {
+      setDoc(null);
+      setSizes([]);
+      setError(null);
+      return;
+    }
     let cancelled = false;
     const el = scroller.current;
     if (el && el.scrollHeight > 0) scrollRatio.current = el.scrollTop / el.scrollHeight;
@@ -70,6 +87,10 @@ export function PdfPreview({
         const pageTexts: string[] = [];
         const scanLimit = Math.min(d.numPages, 60);
         for (let i = 1; i <= d.numPages; i++) {
+          if (cancelled) {
+            void d.destroy();
+            return;
+          }
           const page = await d.getPage(i);
           const vp = page.getViewport({ scale: 1 });
           s.push({ w: vp.width, h: vp.height });
@@ -95,8 +116,12 @@ export function PdfPreview({
               pageTexts.push("");
             }
           }
+          page.cleanup();
         }
-        if (cancelled) return d.destroy();
+        if (cancelled) {
+          void d.destroy();
+          return;
+        }
         setDoc(d); // the previous document is destroyed by the effect below
         setSizes(s);
         setError(null);
@@ -108,6 +133,7 @@ export function PdfPreview({
       .catch((e) => !cancelled && setError(String(e?.message ?? e)));
     return () => {
       cancelled = true;
+      void task.destroy().catch(() => {});
     };
   }, [pdfPath, version, onPageStats]);
 
@@ -239,7 +265,7 @@ export function PdfPreview({
       </div>
     </div>
   );
-}
+});
 
 function IconBtn(props: { title: string; onClick: () => void; children: React.ReactNode }) {
   return (
@@ -278,7 +304,7 @@ const PdfPage = memo(function PdfPage({
   useEffect(() => {
     const el = box.current!;
     const io = new IntersectionObserver(([e]) => setVisible(e.isIntersecting), {
-      rootMargin: "800px 0px",
+      rootMargin: "600px 0px",
     });
     io.observe(el);
     return () => io.disconnect();
@@ -288,48 +314,60 @@ const PdfPage = memo(function PdfPage({
     const host = textLayerRef.current;
     if (!visible) {
       host?.replaceChildren();
+      const c = canvas.current;
+      if (c) {
+        c.width = 0;
+        c.height = 0;
+      }
       return;
     }
     let task: RenderTask | null = null;
     let tl: TextLayer | null = null;
     let cancelled = false;
-    doc.getPage(pageNumber).then((page) => {
-      if (cancelled || !canvas.current) return;
-      const dpr = window.devicePixelRatio || 1;
-      const vp = page.getViewport({ scale: scale * dpr });
-      // Render into an offscreen canvas, then swap, to avoid a blank frame.
-      const off = document.createElement("canvas");
-      off.width = Math.floor(vp.width);
-      off.height = Math.floor(vp.height);
-      task = page.render({ canvasContext: off.getContext("2d")!, viewport: vp });
-      task.promise
-        .then(() => {
-          const c = canvas.current;
-          if (cancelled || !c) return;
-          c.width = off.width;
-          c.height = off.height;
-          c.getContext("2d")!.drawImage(off, 0, 0);
-        })
-        .catch(() => {});
-
-      // Render selectable text layer aligned with CSS viewport.
-      if (host) {
-        host.replaceChildren();
-        const cssVp = page.getViewport({ scale });
-        page
-          .getTextContent()
-          .then((textContentSource) => {
-            if (cancelled || !textLayerRef.current) return;
-            tl = new TextLayer({
-              textContentSource,
-              container: textLayerRef.current,
-              viewport: cssVp,
-            });
-            tl.render().catch(() => {});
+    doc
+      .getPage(pageNumber)
+      .then((page) => {
+        if (cancelled || !canvas.current) return;
+        const baseVp = page.getViewport({ scale: 1 });
+        const vp = page.getViewport({ scale: safeRenderScale(baseVp.width, baseVp.height, scale) });
+        // Render into an offscreen canvas, then swap, to avoid a blank frame.
+        const off = document.createElement("canvas");
+        off.width = Math.max(1, Math.floor(vp.width));
+        off.height = Math.max(1, Math.floor(vp.height));
+        task = page.render({ canvasContext: off.getContext("2d")!, viewport: vp });
+        task.promise
+          .then(() => {
+            const c = canvas.current;
+            if (cancelled || !c) return;
+            c.width = off.width;
+            c.height = off.height;
+            c.getContext("2d")!.drawImage(off, 0, 0);
           })
-          .catch(() => {});
-      }
-    });
+          .catch(() => {})
+          .finally(() => {
+            off.width = 0;
+            off.height = 0;
+          });
+
+        // Render selectable text layer aligned with CSS viewport.
+        if (host) {
+          host.replaceChildren();
+          const cssVp = page.getViewport({ scale });
+          page
+            .getTextContent()
+            .then((textContentSource) => {
+              if (cancelled || !textLayerRef.current) return;
+              tl = new TextLayer({
+                textContentSource,
+                container: textLayerRef.current,
+                viewport: cssVp,
+              });
+              tl.render().catch(() => {});
+            })
+            .catch(() => {});
+        }
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
       task?.cancel();

@@ -137,13 +137,18 @@ fn recommend_generator<'a>(
     }
 
     if ceiling.gpu && profile.gpu.kind == GpuKind::AppleMetal {
-        let comfortable = largest_by_params(
-            supported
-                .iter()
-                .copied()
-                .filter(|m| m.requirements.ram_gb <= ceiling.ram_gb - 2.0),
-        );
-        return comfortable.or_else(|| largest_by_params(supported.iter().copied()));
+        if ceiling.ram_gb >= 6.0 {
+            let comfortable = largest_by_params(
+                supported
+                    .iter()
+                    .copied()
+                    .filter(|m| m.requirements.ram_gb <= ceiling.ram_gb - 2.0),
+            );
+            if comfortable.is_some() {
+                return comfortable;
+            }
+        }
+        return largest_by_params(supported.iter().copied());
     }
 
     // CPU-only execution (Windows/Linux CPU or integrated GPU, Intel Mac, or Eco mode).

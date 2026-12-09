@@ -46,7 +46,9 @@ export function LibraryPage() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
-      if (mod && e.key.toLowerCase() === "k") {
+      const target = e.target as HTMLElement | null;
+      const typing = !!target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
+      if ((mod && e.key.toLowerCase() === "f") || (!mod && !typing && e.key === "/")) {
         e.preventDefault();
         searchRef.current?.focus();
         searchRef.current?.select();
@@ -78,7 +80,7 @@ export function LibraryPage() {
               className="pl-8 pr-14"
             />
             <span className="absolute right-2 top-1/2 -translate-y-1/2">
-              <Kbd>⌘K</Kbd>
+              <Kbd>/</Kbd>
             </span>
           </div>
           <Button variant="ghost" onClick={() => setImporting(true)} title="Import from Zotero, BibTeX or CSL-JSON">

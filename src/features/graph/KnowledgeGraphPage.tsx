@@ -318,6 +318,240 @@ export function KnowledgeGraphPage() {
   const isLoading = loadingProjects || loadingItems || loadingCols || loadingUsage;
   const isEmptyLibrary = !isLoading && graph.nodes.length === 0;
 
+  // Memoize SVG edges & nodes separately from pan/zoom `transform` so dragging/wheel
+  // zooming only updates the outer `<g transform="...">` attribute at 60fps.
+  const graphLayers = useMemo(
+    () => (
+      <>
+        {/* Edges Layer */}
+        <g>
+          {visibleEdges.map((edge) => {
+            const source = nodeById.get(edge.source);
+            const target = nodeById.get(edge.target);
+            if (!source || !target) return null;
+
+            const isFocusEdge =
+              focusNodeId != null &&
+              (edge.source === focusNodeId || edge.target === focusNodeId);
+            const dimmed =
+              (focusNodeId != null && !isFocusEdge) ||
+              (filtered.hasSearch &&
+                !filtered.highlightedNodeIds.has(edge.source) &&
+                !filtered.highlightedNodeIds.has(edge.target));
+
+            const stroke =
+              edge.kind === "cites"
+                ? "var(--color-accent)"
+                : edge.kind === "linked"
+                  ? "var(--color-muted)"
+                  : "var(--color-line)";
+            const strokeWidth =
+              edge.kind === "cites"
+                ? Math.min(3.2, 1.3 + Math.log2(edge.weight + 1) * 0.65)
+                : edge.kind === "linked"
+                  ? 1.4
+                  : 1.1;
+            const dashArray =
+              edge.kind === "linked"
+                ? "5 4"
+                : edge.kind === "collection"
+                  ? "2 4"
+                  : undefined;
+
+            return (
+              <path
+                key={edge.id}
+                d={curvedEdgePath(source, target)}
+                fill="none"
+                stroke={stroke}
+                strokeWidth={isFocusEdge ? strokeWidth + 0.8 : strokeWidth}
+                strokeDasharray={dashArray}
+                opacity={dimmed ? 0.14 : isFocusEdge ? 0.92 : edge.kind === "cites" ? 0.6 : 0.45}
+                style={{ transition: "opacity 140ms ease" }}
+              />
+            );
+          })}
+        </g>
+
+        {/* Nodes Layer */}
+        <g>
+          {visibleNodes.map((node) => {
+            const isSelected = node.id === selectedNodeId;
+            const isHovered = node.id === hoveredNodeId;
+            const isSearchHit = filtered.highlightedNodeIds.has(node.id);
+            const isConnectedToFocus =
+              focusNodeId == null ||
+              node.id === focusNodeId ||
+              Boolean(focusNeighbors?.has(node.id));
+            const dimmed =
+              (!isConnectedToFocus && !isSearchHit) ||
+              (filtered.hasSearch && !isSearchHit && !isSelected && !isHovered);
+
+            const isCitedPaper =
+              node.kind === "paper" && (node.citedCount > 0 || node.projectCount > 0);
+            const isUnreadPaper =
+              node.kind === "paper" && node.readStatus === "unread";
+
+            return (
+              <g
+                key={node.id}
+                data-graph-node={node.id}
+                transform={`translate(${node.x}, ${node.y})`}
+                className="cursor-pointer"
+                opacity={dimmed ? 0.22 : 1}
+                style={{ transition: "opacity 140ms ease" }}
+                onMouseEnter={() => setHoveredNodeId(node.id)}
+                onMouseLeave={() =>
+                  setHoveredNodeId((prev) => (prev === node.id ? null : prev))
+                }
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSelectedNodeId(node.id);
+                }}
+              >
+                {/* Search or Selection Halo */}
+                {(isSelected || isSearchHit || isHovered) && (
+                  <circle
+                    r={node.radius + (isSelected ? 7 : 5)}
+                    fill="var(--color-accent-soft)"
+                    stroke="var(--color-accent)"
+                    strokeWidth={isSelected ? 1.8 : 1.2}
+                    opacity={isSelected ? 0.95 : 0.7}
+                  />
+                )}
+
+                {node.kind === "manuscript" && (
+                  <>
+                    <circle
+                      r={node.radius}
+                      fill="var(--color-accent)"
+                      stroke="var(--color-panel)"
+                      strokeWidth={2.5}
+                    />
+                    <circle
+                      r={node.radius - 5}
+                      fill="none"
+                      stroke="var(--color-panel)"
+                      strokeWidth={1}
+                      opacity={0.45}
+                    />
+                    <text
+                      textAnchor="middle"
+                      dominantBaseline="central"
+                      fontSize={10}
+                      fontWeight={700}
+                      fill="var(--color-panel)"
+                      style={{ pointerEvents: "none" }}
+                    >
+                      TEX
+                    </text>
+                  </>
+                )}
+
+                {node.kind === "collection" && (
+                  <>
+                    <rect
+                      x={-node.radius}
+                      y={-node.radius * 0.78}
+                      width={node.radius * 2}
+                      height={node.radius * 1.56}
+                      rx={7}
+                      fill="var(--color-panel)"
+                      stroke="var(--color-muted)"
+                      strokeWidth={1.6}
+                    />
+                    <text
+                      textAnchor="middle"
+                      dominantBaseline="central"
+                      fontSize={9}
+                      fontWeight={600}
+                      fill="var(--color-muted)"
+                      style={{ pointerEvents: "none" }}
+                    >
+                      {node.collectionCount ?? 0}
+                    </text>
+                  </>
+                )}
+
+                {node.kind === "paper" && (
+                  <>
+                    <circle
+                      r={node.radius}
+                      fill={
+                        isCitedPaper
+                          ? "var(--color-accent-soft)"
+                          : "var(--color-panel)"
+                      }
+                      stroke={
+                        isCitedPaper
+                          ? "var(--color-accent)"
+                          : "var(--color-muted)"
+                      }
+                      strokeWidth={isCitedPaper ? 2 : 1.4}
+                      strokeDasharray={isCitedPaper ? undefined : "3 2"}
+                    />
+                    {isUnreadPaper && (
+                      <circle
+                        cx={node.radius * 0.72}
+                        cy={-node.radius * 0.72}
+                        r={4.2}
+                        fill="var(--color-warn)"
+                        stroke="var(--color-panel)"
+                        strokeWidth={1.4}
+                      />
+                    )}
+                  </>
+                )}
+
+                {/* Node Label */}
+                <text
+                  y={node.radius + 14}
+                  textAnchor="middle"
+                  fontSize={node.kind === "manuscript" ? 11.5 : 10.5}
+                  fontWeight={
+                    node.kind === "manuscript" || isSelected || isSearchHit ? 600 : 500
+                  }
+                  fill="var(--color-ink)"
+                  style={{
+                    pointerEvents: "none",
+                    paintOrder: "stroke",
+                    stroke: "var(--color-panel)",
+                    strokeWidth: "3px",
+                    strokeLinejoin: "round",
+                  }}
+                >
+                  {node.label}
+                </text>
+                {(node.kind === "manuscript" || isSelected || isHovered) && (
+                  <text
+                    y={node.radius + 26}
+                    textAnchor="middle"
+                    fontSize={9.5}
+                    fill="var(--color-muted)"
+                    style={{ pointerEvents: "none" }}
+                  >
+                    {node.subtitle}
+                  </text>
+                )}
+              </g>
+            );
+          })}
+        </g>
+      </>
+    ),
+    [
+      visibleEdges,
+      visibleNodes,
+      nodeById,
+      focusNodeId,
+      focusNeighbors,
+      filtered.hasSearch,
+      filtered.highlightedNodeIds,
+      selectedNodeId,
+      hoveredNodeId,
+    ],
+  );
+
   return (
     <div className="flex h-full flex-col bg-panel text-ink">
       {/* Top Toolbar */}
@@ -498,220 +732,7 @@ export function KnowledgeGraphPage() {
               <g
                 transform={`translate(${transform.x.toFixed(2)}, ${transform.y.toFixed(2)}) scale(${transform.scale.toFixed(4)})`}
               >
-                {/* Edges Layer */}
-                <g>
-                  {visibleEdges.map((edge) => {
-                    const source = nodeById.get(edge.source);
-                    const target = nodeById.get(edge.target);
-                    if (!source || !target) return null;
-
-                    const isFocusEdge =
-                      focusNodeId != null &&
-                      (edge.source === focusNodeId || edge.target === focusNodeId);
-                    const dimmed =
-                      (focusNodeId != null && !isFocusEdge) ||
-                      (filtered.hasSearch &&
-                        !filtered.highlightedNodeIds.has(edge.source) &&
-                        !filtered.highlightedNodeIds.has(edge.target));
-
-                    const stroke =
-                      edge.kind === "cites"
-                        ? "var(--color-accent)"
-                        : edge.kind === "linked"
-                          ? "var(--color-muted)"
-                          : "var(--color-line)";
-                    const strokeWidth =
-                      edge.kind === "cites"
-                        ? Math.min(3.2, 1.3 + Math.log2(edge.weight + 1) * 0.65)
-                        : edge.kind === "linked"
-                          ? 1.4
-                          : 1.1;
-                    const dashArray =
-                      edge.kind === "linked"
-                        ? "5 4"
-                        : edge.kind === "collection"
-                          ? "2 4"
-                          : undefined;
-
-                    return (
-                      <path
-                        key={edge.id}
-                        d={curvedEdgePath(source, target)}
-                        fill="none"
-                        stroke={stroke}
-                        strokeWidth={isFocusEdge ? strokeWidth + 0.8 : strokeWidth}
-                        strokeDasharray={dashArray}
-                        opacity={dimmed ? 0.14 : isFocusEdge ? 0.92 : edge.kind === "cites" ? 0.6 : 0.45}
-                        style={{ transition: "opacity 140ms ease" }}
-                      />
-                    );
-                  })}
-                </g>
-
-                {/* Nodes Layer */}
-                <g>
-                  {visibleNodes.map((node) => {
-                    const isSelected = node.id === selectedNodeId;
-                    const isHovered = node.id === hoveredNodeId;
-                    const isSearchHit = filtered.highlightedNodeIds.has(node.id);
-                    const isConnectedToFocus =
-                      focusNodeId == null ||
-                      node.id === focusNodeId ||
-                      Boolean(focusNeighbors?.has(node.id));
-                    const dimmed =
-                      (!isConnectedToFocus && !isSearchHit) ||
-                      (filtered.hasSearch && !isSearchHit && !isSelected && !isHovered);
-
-                    const isCitedPaper =
-                      node.kind === "paper" && (node.citedCount > 0 || node.projectCount > 0);
-                    const isUnreadPaper =
-                      node.kind === "paper" && node.readStatus === "unread";
-
-                    return (
-                      <g
-                        key={node.id}
-                        data-graph-node={node.id}
-                        transform={`translate(${node.x}, ${node.y})`}
-                        className="cursor-pointer"
-                        opacity={dimmed ? 0.22 : 1}
-                        style={{ transition: "opacity 140ms ease" }}
-                        onMouseEnter={() => setHoveredNodeId(node.id)}
-                        onMouseLeave={() =>
-                          setHoveredNodeId((prev) => (prev === node.id ? null : prev))
-                        }
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSelectedNodeId(node.id);
-                        }}
-                      >
-                        {/* Search or Selection Halo */}
-                        {(isSelected || isSearchHit || isHovered) && (
-                          <circle
-                            r={node.radius + (isSelected ? 7 : 5)}
-                            fill="var(--color-accent-soft)"
-                            stroke="var(--color-accent)"
-                            strokeWidth={isSelected ? 1.8 : 1.2}
-                            opacity={isSelected ? 0.95 : 0.7}
-                          />
-                        )}
-
-                        {node.kind === "manuscript" && (
-                          <>
-                            <circle
-                              r={node.radius}
-                              fill="var(--color-accent)"
-                              stroke="var(--color-panel)"
-                              strokeWidth={2.5}
-                            />
-                            <circle
-                              r={node.radius - 5}
-                              fill="none"
-                              stroke="var(--color-panel)"
-                              strokeWidth={1}
-                              opacity={0.45}
-                            />
-                            <text
-                              textAnchor="middle"
-                              dominantBaseline="central"
-                              fontSize={10}
-                              fontWeight={700}
-                              fill="var(--color-panel)"
-                              style={{ pointerEvents: "none" }}
-                            >
-                              TEX
-                            </text>
-                          </>
-                        )}
-
-                        {node.kind === "collection" && (
-                          <>
-                            <rect
-                              x={-node.radius}
-                              y={-node.radius * 0.78}
-                              width={node.radius * 2}
-                              height={node.radius * 1.56}
-                              rx={7}
-                              fill="var(--color-panel)"
-                              stroke="var(--color-muted)"
-                              strokeWidth={1.6}
-                            />
-                            <text
-                              textAnchor="middle"
-                              dominantBaseline="central"
-                              fontSize={9}
-                              fontWeight={600}
-                              fill="var(--color-muted)"
-                              style={{ pointerEvents: "none" }}
-                            >
-                              {node.collectionCount ?? 0}
-                            </text>
-                          </>
-                        )}
-
-                        {node.kind === "paper" && (
-                          <>
-                            <circle
-                              r={node.radius}
-                              fill={
-                                isCitedPaper
-                                  ? "var(--color-accent-soft)"
-                                  : "var(--color-panel)"
-                              }
-                              stroke={
-                                isCitedPaper
-                                  ? "var(--color-accent)"
-                                  : "var(--color-muted)"
-                              }
-                              strokeWidth={isCitedPaper ? 2 : 1.4}
-                              strokeDasharray={isCitedPaper ? undefined : "3 2"}
-                            />
-                            {isUnreadPaper && (
-                              <circle
-                                cx={node.radius * 0.72}
-                                cy={-node.radius * 0.72}
-                                r={4.2}
-                                fill="var(--color-warn)"
-                                stroke="var(--color-panel)"
-                                strokeWidth={1.4}
-                              />
-                            )}
-                          </>
-                        )}
-
-                        {/* Node Label */}
-                        <text
-                          y={node.radius + 14}
-                          textAnchor="middle"
-                          fontSize={node.kind === "manuscript" ? 11.5 : 10.5}
-                          fontWeight={
-                            node.kind === "manuscript" || isSelected || isSearchHit ? 600 : 500
-                          }
-                          fill="var(--color-ink)"
-                          style={{
-                            pointerEvents: "none",
-                            paintOrder: "stroke",
-                            stroke: "var(--color-panel)",
-                            strokeWidth: "3px",
-                            strokeLinejoin: "round",
-                          }}
-                        >
-                          {node.label}
-                        </text>
-                        {(node.kind === "manuscript" || isSelected || isHovered) && (
-                          <text
-                            y={node.radius + 26}
-                            textAnchor="middle"
-                            fontSize={9.5}
-                            fill="var(--color-muted)"
-                            style={{ pointerEvents: "none" }}
-                          >
-                            {node.subtitle}
-                          </text>
-                        )}
-                      </g>
-                    );
-                  })}
-                </g>
+                {graphLayers}
               </g>
             </svg>
           )}

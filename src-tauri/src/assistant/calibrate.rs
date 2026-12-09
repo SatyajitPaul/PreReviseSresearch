@@ -161,8 +161,9 @@ pub async fn run(
     let mut child = cmd
         .spawn()
         .map_err(|e| AppError::msg(format!("Couldn't start the Paper Intelligence runtime: {e}")))?;
-    let stderr_tail: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
-    if let Some(stderr) = child.stderr.take() {
+    let stderr_tail: Arc<Mutex<std::collections::VecDeque<String>>> =
+        Arc::new(Mutex::new(std::collections::VecDeque::with_capacity(10)));
+    let mut stderr_handle: Option<std::thread::JoinHandle<()>> = child.stderr.take().map(|stderr| {
         let tail = stderr_tail.clone();
         std::thread::spawn(move || {
             use std::io::{BufRead, BufReader};
@@ -173,11 +174,20 @@ pub async fn run(
                     continue;
                 }
                 let mut g = tail.lock().unwrap_or_else(|e| e.into_inner());
-                g.clear();
-                g.extend(trimmed.chars().take(240));
+                if g.len() >= 10 {
+                    g.pop_front();
+                }
+                g.push_back(trimmed.chars().take(240).collect());
             }
-        });
-    }
+        })
+    });
+    let collect_stderr = |handle: &mut Option<std::thread::JoinHandle<()>>| -> String {
+        if let Some(h) = handle.take() {
+            let _ = h.join();
+        }
+        let g = stderr_tail.lock().unwrap_or_else(|e| e.into_inner());
+        g.iter().cloned().collect::<Vec<_>>().join(" | ")
+    };
     let pid = sysinfo::Pid::from_u32(child.id());
     let guard = ServerGuard::new(slot, child);
 
@@ -194,7 +204,8 @@ pub async fn run(
             return Err(cancelled());
         }
         if let Some(status) = guard.exited() {
-            let detail = stderr_tail.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            drop(guard);
+            let detail = collect_stderr(&mut stderr_handle);
             let suffix = if detail.is_empty() { String::new() } else { format!(" ({detail})") };
             return Err(AppError::msg(format!(
                 "The Paper Intelligence runtime stopped while loading the model ({status}){suffix}. \
@@ -247,7 +258,8 @@ pub async fn run(
                     return Err(cancelled());
                 }
                 if let Some(status) = guard.exited() {
-                    let detail = stderr_tail.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                    drop(guard);
+                    let detail = collect_stderr(&mut stderr_handle);
                     let suffix = if detail.is_empty() { String::new() } else { format!(" ({detail})") };
                     return Err(AppError::msg(format!(
                         "The Paper Intelligence runtime stopped during calibration ({status}){suffix}. \

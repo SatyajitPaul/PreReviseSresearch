@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { join } from "@tauri-apps/api/path";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { CheckCircle2, ExternalLink, Github, RefreshCw } from "lucide-react";
 import { lazy, Suspense, useEffect, useState } from "react";
@@ -6,6 +7,10 @@ import appIcon from "@/assets/app-icon.svg";
 import { Button, Field, Input, Select } from "@/components/ui";
 import { toast } from "@/components/toast";
 import { GitHubSignInModal } from "@/features/collab/GitHubSignInModal";
+import { useLibraryUi } from "@/features/library/store";
+import { useReaderUi } from "@/features/reader/store";
+import { useQuoteBridge } from "@/features/write/quoteBridge";
+import { useWorkspace } from "@/features/write/store";
 import {
   canConfigureSignalingUrl,
   getCollabSignalingUrl,
@@ -46,9 +51,29 @@ export function SettingsPage() {
   }
 
   async function switchLibrary() {
-    await api.closeLibrary();
-    qc.setQueryData(keys.library, null);
-    qc.invalidateQueries({ queryKey: keys.settings });
+    try {
+      await api.closeLibrary();
+      useLibraryUi.setState({ view: { kind: "all" }, query: "", selected: [] });
+      useReaderUi.getState().reset();
+      useWorkspace.setState({
+        projectId: null,
+        tabs: [],
+        active: null,
+        dirty: {},
+        compileStatus: "idle",
+        result: null,
+        compileError: null,
+        liveLog: [],
+        syncTarget: null,
+        zenMode: false,
+      });
+      useQuoteBridge.setState({ lastProjectId: null, pending: null });
+      qc.clear();
+      qc.setQueryData(keys.library, null);
+      qc.invalidateQueries({ queryKey: keys.settings });
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
   }
 
   return (
@@ -67,7 +92,12 @@ export function SettingsPage() {
             <div className="mt-3 flex gap-2">
               <Button
                 size="sm"
-                onClick={() => library && revealItemInDir(library.root + "/prr.sqlite")}
+                onClick={() => {
+                  if (!library) return;
+                  void join(library.root, "prr.sqlite")
+                    .then((p) => revealItemInDir(p))
+                    .catch((e) => toast.error(errorMessage(e)));
+                }}
               >
                 Show in {navigator.userAgent.includes("Mac") ? "Finder" : "Explorer"}
               </Button>

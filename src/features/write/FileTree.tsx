@@ -15,7 +15,7 @@ import {
   Star,
   LibraryBig,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import type { FileEntry } from "@/lib/types";
 
 interface Node {
@@ -52,7 +52,7 @@ function iconFor(n: Node) {
   return <File size={14} />;
 }
 
-export function FileTree({
+export const FileTree = memo(function FileTree({
   entries,
   active,
   mainFile,
@@ -216,7 +216,7 @@ export function FileTree({
       </div>
     </div>
   );
-}
+});
 
 function TinyBtn(props: { title: string; onClick: () => void; children: React.ReactNode; danger?: boolean }) {
   return (

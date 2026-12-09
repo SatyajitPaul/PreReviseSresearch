@@ -177,7 +177,13 @@ impl Settings {
         if let Some(dir) = p.parent() {
             fs::create_dir_all(dir)?;
         }
-        fs::write(p, serde_json::to_string_pretty(self)?)?;
+        let json = serde_json::to_string_pretty(self)?;
+        let tmp = p.with_file_name(format!(".settings.{}.tmp", std::process::id()));
+        fs::write(&tmp, json)?;
+        if let Err(e) = fs::rename(&tmp, &p) {
+            let _ = fs::remove_file(&tmp);
+            return Err(e.into());
+        }
         Ok(())
     }
 

@@ -22,7 +22,7 @@ import {
   lineNumbers,
   type DecorationSet,
 } from "@codemirror/view";
-import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+import { forwardRef, memo, useEffect, useImperativeHandle, useRef } from "react";
 import type { AiFlaggedSpan, Problem } from "@/lib/types";
 import { latexCompletions, type CompletionData } from "./latex/completions";
 import { editorTheme, latexHighlighting, latexLanguage } from "./latex/language";
@@ -142,11 +142,12 @@ function loadVim(): Promise<void> {
 }
 const vimExtension = (on: boolean): Extension => (on && vimExt ? vimExt() : []);
 
-export const Editor = forwardRef<EditorHandle, Props>(function Editor(props, ref) {
+export const Editor = memo(forwardRef<EditorHandle, Props>(function Editor(props, ref) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const states = useRef(new Map<string, EditorState>());
   const current = useRef<string | null>(null);
+  const flashTimer = useRef<number | null>(null);
   const latest = useRef(props);
   latest.current = props;
   const vimComp = useRef(new Compartment());
@@ -215,7 +216,14 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(props, ref
       parent: host.current!,
       state: EditorState.create({ doc: "", extensions: extensions() }),
     });
-    return () => view.current?.destroy();
+    return () => {
+      if (flashTimer.current != null) {
+        clearTimeout(flashTimer.current);
+        flashTimer.current = null;
+      }
+      view.current?.destroy();
+      view.current = null;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -292,13 +300,18 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(props, ref
   }, [props.aiSpans, props.showAiHighlights, props.activePath]);
 
   function gotoLine(line: number, kind: FlashKind = "sync") {
-    const v = view.current!;
+    const v = view.current;
+    if (!v) return;
     const ln = v.state.doc.line(Math.max(1, Math.min(line, v.state.doc.lines)));
     v.dispatch({
       selection: EditorSelection.cursor(ln.from),
       effects: [EditorView.scrollIntoView(ln.from, { y: "center" }), flashEffect.of({ pos: ln.from, kind })],
     });
-    setTimeout(() => view.current?.dispatch({ effects: flashEffect.of(null) }), 1600);
+    if (flashTimer.current != null) clearTimeout(flashTimer.current);
+    flashTimer.current = window.setTimeout(() => {
+      flashTimer.current = null;
+      view.current?.dispatch({ effects: flashEffect.of(null) });
+    }, 1600);
     v.focus();
   }
 
@@ -447,4 +460,4 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(props, ref
   }));
 
   return <div ref={host} className="h-full min-h-0 overflow-hidden" />;
-});
+}));

@@ -2,7 +2,14 @@ use rusqlite_migration::{Migrations, M};
 
 /// Schema migrations. Never edit a shipped migration; append a new one.
 pub fn migrations() -> Migrations<'static> {
-    Migrations::new(vec![M::up(V1), M::up(V2), M::up(V3), M::up(V4), M::up(V5)])
+    Migrations::new(vec![
+        M::up(V1),
+        M::up(V2),
+        M::up(V3),
+        M::up(V4),
+        M::up(V5),
+        M::up(V6),
+    ])
 }
 
 const V1: &str = r#"
@@ -246,4 +253,10 @@ ALTER TABLE projects ADD COLUMN github_branch TEXT NOT NULL DEFAULT 'main';
 ALTER TABLE projects ADD COLUMN github_last_sha TEXT;
 ALTER TABLE projects ADD COLUMN github_last_synced_at TEXT;
 ALTER TABLE projects ADD COLUMN github_private INTEGER NOT NULL DEFAULT 1;
+"#;
+
+/// Performance index for item -> collection lookups (eliminates full table scan per item).
+const V6: &str = r#"
+CREATE INDEX IF NOT EXISTS collection_items_item ON collection_items(item_id);
+CREATE INDEX IF NOT EXISTS item_tags_item ON item_tags(item_id);
 "#;

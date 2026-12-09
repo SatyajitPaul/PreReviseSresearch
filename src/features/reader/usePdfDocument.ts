@@ -11,18 +11,15 @@ export interface PdfDoc {
 
 export type PageSize = { w: number; h: number };
 
-const BATCH = 24;
-
 const sizeOf = (p: PDFPageProxy): PageSize => {
   const vp = p.getViewport({ scale: 1 });
   return { w: vp.width, h: vp.height };
 };
 
 /**
- * Loads a library PDF without fetching every page up front: page 1 and the
- * restore page are fetched before the first paint (page 1's size is the
- * default for all others), visible pages are fetched on demand, and the rest
- * are filled in small background batches. Arrivals are flushed once per frame.
+ * Loads a library PDF on demand: page 1 and the restore page are fetched before the first
+ * paint (page 1's size is the default for all others), and remaining pages are fetched only
+ * when scrolled near the viewport or searched—keeping memory low on 4 GB RAM devices.
  */
 export function usePdfDocument(itemId: number, restorePage: number) {
   const [pdf, setPdf] = useState<PdfDoc | null>(null);
@@ -68,13 +65,19 @@ export function usePdfDocument(itemId: number, restorePage: number) {
       if (!req) {
         const doc = docRef.current;
         if (!doc) return Promise.reject(new Error("document not loaded"));
-        req = doc.getPage(i + 1).then((p) => {
-          if (docRef.current === doc) {
-            arrived.current.set(i, p);
-            if (!flushRaf.current) flushRaf.current = requestAnimationFrame(flush);
-          }
-          return p;
-        });
+        req = doc
+          .getPage(i + 1)
+          .then((p) => {
+            if (docRef.current === doc) {
+              arrived.current.set(i, p);
+              if (!flushRaf.current) flushRaf.current = requestAnimationFrame(flush);
+            }
+            return p;
+          })
+          .catch((err) => {
+            requests.current.delete(i);
+            throw err;
+          });
         requests.current.set(i, req);
       }
       return req;
@@ -111,15 +114,6 @@ export function usePdfDocument(itemId: number, restorePage: number) {
       setPages(initPages);
       setSizes(initSizes);
       setPdf({ doc: d, absPath: abs, numPages: n });
-
-      // Background fill after the first paint, in small batches.
-      await new Promise((r) => setTimeout(r, 300));
-      for (let s = 0; s < n && !cancelled; s += BATCH) {
-        const batch = [];
-        for (let i = s; i < Math.min(n, s + BATCH); i++) batch.push(getPage(i).catch(() => null));
-        await Promise.all(batch);
-        await new Promise((r) => setTimeout(r, 16));
-      }
     })().catch((e) => !cancelled && setError(errorMessage(e)));
     return () => {
       cancelled = true;

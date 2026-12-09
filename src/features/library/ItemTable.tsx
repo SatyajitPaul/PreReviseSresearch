@@ -2,7 +2,6 @@ import clsx from "clsx";
 import { ArrowDown, ArrowUp, FileText, Library, PenLine } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { AiScoreBadge } from "@/components/AiDetectorPanel";
 import { EmptyState } from "@/components/ui";
 import { toast } from "@/components/toast";
 import { api, errorMessage } from "@/lib/ipc";
@@ -25,6 +24,30 @@ const STATUS_DOT: Record<Item["readStatus"], string> = {
   reading: "bg-warn",
   read: "bg-transparent",
 };
+
+function SortHeader({
+  k,
+  label,
+  className,
+  sort,
+  onSort,
+}: {
+  k: SortKey;
+  label: string;
+  className?: string;
+  sort: { key: SortKey; asc: boolean };
+  onSort: (k: SortKey) => void;
+}) {
+  return (
+    <div
+      className={clsx("flex cursor-default items-center gap-1 hover:text-ink", className)}
+      onClick={() => onSort(k)}
+    >
+      {label}
+      {sort.key === k && (sort.asc ? <ArrowUp size={11} /> : <ArrowDown size={11} />)}
+    </div>
+  );
+}
 
 export function ItemTable({
   items,
@@ -53,6 +76,11 @@ export function ItemTable({
       cleanupDragRef.current?.();
     };
   }, []);
+
+  const selectedSet = useMemo(() => new Set(selected), [selected]);
+  const draggingSet = useMemo(() => new Set(draggingIds), [draggingIds]);
+  const toggleSort = (k: SortKey) =>
+    setSort((s) => ({ key: k, asc: s.key === k ? !s.asc : k !== "addedAt" }));
 
   const sorted = useMemo(() => {
     const val = (it: Item): string | number => {
@@ -205,8 +233,10 @@ export function ItemTable({
   // Keyboard: arrows move selection, Delete removes, Enter opens, Cmd+A selects all.
   useEffect(() => {
     const onKey = async (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement).tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || (e.target as HTMLElement).isContentEditable)
+      if (document.querySelector('[role="dialog"]')) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || target?.isContentEditable)
         return;
       const idx = sorted.findIndex((i) => i.id === selected[selected.length - 1]);
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -264,18 +294,8 @@ export function ItemTable({
     );
   }
 
-  const Th = ({ k, label, className }: { k: SortKey; label: string; className?: string }) => (
-    <div
-      className={clsx("flex cursor-default items-center gap-1 hover:text-ink", className)}
-      onClick={() => setSort((s) => ({ key: k, asc: s.key === k ? !s.asc : k !== "addedAt" }))}
-    >
-      {label}
-      {sort.key === k && (sort.asc ? <ArrowUp size={11} /> : <ArrowDown size={11} />)}
-    </div>
-  );
-
   const cols =
-    "grid grid-cols-[14px_minmax(0,2.8fr)_minmax(0,1.2fr)_50px_minmax(0,1.1fr)_96px_64px_20px_76px] gap-2.5";
+    "grid grid-cols-[14px_minmax(0,2.8fr)_minmax(0,1.2fr)_50px_minmax(0,1.1fr)_96px_20px_76px] gap-2.5";
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -286,18 +306,17 @@ export function ItemTable({
         )}
       >
         <span />
-        <Th k="title" label="Title" />
-        <Th k="authors" label="Authors" />
-        <Th k="year" label="Year" />
-        <Th k="venue" label="Venue" />
+        <SortHeader k="title" label="Title" sort={sort} onSort={toggleSort} />
+        <SortHeader k="authors" label="Authors" sort={sort} onSort={toggleSort} />
+        <SortHeader k="year" label="Year" sort={sort} onSort={toggleSort} />
+        <SortHeader k="venue" label="Venue" sort={sort} onSort={toggleSort} />
         <span>Used in</span>
-        <span>AI</span>
         <span />
-        <Th k="addedAt" label="Added" />
+        <SortHeader k="addedAt" label="Added" sort={sort} onSort={toggleSort} />
       </div>
       <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto" role="listbox" aria-multiselectable>
         {sorted.map((it, i) => {
-          const isSel = selected.includes(it.id);
+          const isSel = selectedSet.has(it.id);
           const use = usageMap?.get(it.id);
           const usedTitles = (use?.projectIds ?? [])
             .map((pid) => projectNames?.get(pid))
@@ -316,7 +335,7 @@ export function ItemTable({
                 cols,
                 "h-9 cursor-default items-center border-b border-line/50 px-3 text-[13px]",
                 isSel ? "bg-accent-soft" : "hover:bg-sunken/70",
-                draggingIds.includes(it.id) && "opacity-60",
+                draggingSet.has(it.id) && "opacity-60",
               )}
             >
               <span
@@ -344,20 +363,6 @@ export function ItemTable({
                         : `${use.projectCount} papers`}
                     </span>
                   </span>
-                ) : (
-                  <span className="text-[11px] text-muted/40">—</span>
-                )}
-              </span>
-              <span>
-                {it.pdfPath ? (
-                  <AiScoreBadge
-                    score={it.aiScore}
-                    compact
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      navigate(`/read/${it.id}?ai=1`);
-                    }}
-                  />
                 ) : (
                   <span className="text-[11px] text-muted/40">—</span>
                 )}

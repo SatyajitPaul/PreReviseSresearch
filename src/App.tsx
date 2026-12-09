@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect } from "react";
-import { HashRouter, Navigate, Route, Routes } from "react-router-dom";
+import { HashRouter, Navigate, Route, Routes, useParams } from "react-router-dom";
 import { Toaster } from "@/components/toast";
+import { api } from "@/lib/ipc";
 import { useLibrary, useSettings } from "@/lib/queries";
 import { Shell } from "@/app/Shell";
 import { UpdateBanner } from "@/app/UpdateBanner";
@@ -8,10 +9,14 @@ import { startAutoCheck } from "@/lib/updater";
 import { startDeadlineChecks } from "@/lib/notifications";
 import { Welcome } from "@/features/welcome/Welcome";
 import { LibraryPage } from "@/features/library/LibraryPage";
-import { SettingsPage } from "@/features/settings/SettingsPage";
-import { ProjectsPage } from "@/features/write/ProjectsPage";
 
-// Heavy screens (pdf.js, CodeMirror) load on demand, in their own chunks.
+// Heavy screens (pdf.js, CodeMirror, Settings, Projects) load on demand, in their own chunks.
+const ProjectsPage = lazy(() =>
+  import("@/features/write/ProjectsPage").then((m) => ({ default: m.ProjectsPage })),
+);
+const SettingsPage = lazy(() =>
+  import("@/features/settings/SettingsPage").then((m) => ({ default: m.SettingsPage })),
+);
 const ReaderPage = lazy(() => import("@/features/reader/ReaderPage"));
 const Workspace = lazy(() =>
   import("@/features/write/Workspace").then((m) => ({ default: m.Workspace })),
@@ -22,6 +27,11 @@ const ProjectTracker = lazy(() =>
   import("@/features/tracker/tracker").then((m) => ({ default: m.ProjectTracker })),
 );
 const KnowledgeGraphPage = lazy(() => import("@/features/graph/KnowledgeGraphPage"));
+
+function WorkspaceRoute() {
+  const { id } = useParams();
+  return <Workspace key={id ?? ""} />;
+}
 
 function Lazy({ children }: { children: React.ReactNode }) {
   return (
@@ -56,6 +66,15 @@ export default function App() {
   // Update checks run app-wide, including on the Welcome screen.
   useEffect(() => startAutoCheck(), []);
 
+  // Quietly fetch the tiny starter model (Qwen3 0.6B, ~397 MB) in the background after
+  // startup settles so Paper Intelligence works out of the box without inflating the installer.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void api.assistantEnsureStarterModel().catch(() => {});
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, []);
+
   // Deadline notifications while a library is open (checks now, then hourly).
   const libraryRoot = library?.root;
   useEffect(() => (libraryRoot ? startDeadlineChecks() : undefined), [libraryRoot]);
@@ -70,12 +89,19 @@ export default function App() {
             <Route element={<Shell library={library} />}>
               <Route index element={<Navigate to="/library" replace />} />
               <Route path="/library" element={<LibraryPage />} />
-              <Route path="/write" element={<ProjectsPage />} />
+              <Route
+                path="/write"
+                element={
+                  <Lazy>
+                    <ProjectsPage />
+                  </Lazy>
+                }
+              />
               <Route
                 path="/write/:id"
                 element={
                   <Lazy>
-                    <Workspace />
+                    <WorkspaceRoute />
                   </Lazy>
                 }
               />
@@ -111,7 +137,14 @@ export default function App() {
                   </Lazy>
                 }
               />
-              <Route path="/settings" element={<SettingsPage />} />
+              <Route
+                path="/settings"
+                element={
+                  <Lazy>
+                    <SettingsPage />
+                  </Lazy>
+                }
+              />
               <Route path="*" element={<Navigate to="/library" replace />} />
             </Route>
           </Routes>

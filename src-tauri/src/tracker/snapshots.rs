@@ -36,13 +36,13 @@ const STALE_LOCK_AGE: Duration = Duration::from_secs(120);
 static LOCKS: Lazy<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = Lazy::new(Default::default);
 
 /// Per-project-dir lock serializing all snapshot work in this process.
-fn project_lock(dir: &Path) -> Arc<Mutex<()>> {
+pub(crate) fn project_lock(dir: &Path) -> Arc<Mutex<()>> {
     let key = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
     let mut map = LOCKS.lock().unwrap_or_else(|e| e.into_inner());
     map.entry(key).or_default().clone()
 }
 
-fn hold(lock: &Mutex<()>) -> MutexGuard<'_, ()> {
+pub(crate) fn hold(lock: &Mutex<()>) -> MutexGuard<'_, ()> {
     // A panic while holding the lock leaves nothing half-done in memory; carry on.
     lock.lock().unwrap_or_else(|e| e.into_inner())
 }

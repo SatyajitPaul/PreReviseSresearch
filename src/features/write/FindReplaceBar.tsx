@@ -38,6 +38,40 @@ export interface FindReplaceBarProps {
   onClose: () => void;
 }
 
+const EMPTY_MATCH_RES = { matches: [] as TextMatch[], error: null as string | null };
+const EMPTY_PROJECT_RES = { hits: [] as ProjectSearchHit[], error: null as string | null };
+
+function Toggle({
+  active,
+  onClick,
+  title,
+  children,
+  disabled,
+}: {
+  active: boolean;
+  onClick: () => void;
+  title: string;
+  children: React.ReactNode;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      title={title}
+      className={clsx(
+        "inline-flex h-6 w-6 items-center justify-center rounded border text-[11px] transition disabled:opacity-40",
+        active
+          ? "border-accent bg-accent-soft text-accent"
+          : "border-transparent text-muted hover:bg-sunken hover:text-ink",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
 export function FindReplaceBar({
   open,
   initialQuery,
@@ -100,7 +134,7 @@ export function FindReplaceBar({
   }, [open, scope, onLoadAllTexFiles]);
 
   const { matches, error } = useMemo(() => {
-    if (!open || scope !== "file") return { matches: [] as TextMatch[], error: null };
+    if (!open || scope !== "file") return EMPTY_MATCH_RES;
     return findMatchesInText(docText, query, {
       caseSensitive,
       wholeWord,
@@ -111,7 +145,7 @@ export function FindReplaceBar({
   }, [open, scope, docText, query, caseSensitive, wholeWord, regex, skipLatexComments, inSelection]);
 
   const projectRes = useMemo(() => {
-    if (!open || scope !== "project") return { hits: [] as ProjectSearchHit[], error: null };
+    if (!open || scope !== "project") return EMPTY_PROJECT_RES;
     return searchProjectFiles(projectFiles, query, {
       caseSensitive,
       wholeWord,
@@ -143,47 +177,32 @@ export function FindReplaceBar({
     if (clampedIdx < 0 || !matches[clampedIdx]) return;
     const m = matches[clampedIdx];
     const insert = preserveCase ? applyPreserveCase(m.text, replacement) : replacement;
+    if (inSelection && frozenSelection.current) {
+      const delta = insert.length - (m.to - m.from);
+      frozenSelection.current = {
+        from: frozenSelection.current.from,
+        to: Math.max(frozenSelection.current.from, frozenSelection.current.to + delta),
+      };
+    }
     onReplaceOne(m, insert);
   }
 
   function handleReplaceAll() {
     if (matches.length === 0) return;
-    const edits = matches.map((m) => ({
-      from: m.from,
-      to: m.to,
-      insert: preserveCase ? applyPreserveCase(m.text, replacement) : replacement,
-    }));
+    let totalDelta = 0;
+    const edits = matches.map((m) => {
+      const insert = preserveCase ? applyPreserveCase(m.text, replacement) : replacement;
+      totalDelta += insert.length - (m.to - m.from);
+      return { from: m.from, to: m.to, insert };
+    });
+    if (inSelection && frozenSelection.current) {
+      frozenSelection.current = {
+        from: frozenSelection.current.from,
+        to: Math.max(frozenSelection.current.from, frozenSelection.current.to + totalDelta),
+      };
+    }
     onReplaceAll(edits);
   }
-
-  const Toggle = ({
-    active,
-    onClick,
-    title,
-    children,
-    disabled,
-  }: {
-    active: boolean;
-    onClick: () => void;
-    title: string;
-    children: React.ReactNode;
-    disabled?: boolean;
-  }) => (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      title={title}
-      className={clsx(
-        "inline-flex h-6 w-6 items-center justify-center rounded border text-[11px] transition disabled:opacity-40",
-        active
-          ? "border-accent bg-accent-soft text-accent"
-          : "border-transparent text-muted hover:bg-sunken hover:text-ink",
-      )}
-    >
-      {children}
-    </button>
-  );
 
   const activeError = scope === "file" ? error : projectRes.error;
 

@@ -8,7 +8,10 @@ const textCache = new WeakMap<PDFPageProxy, Promise<TextContent>>();
 export function pageText(page: PDFPageProxy): Promise<TextContent> {
   let p = textCache.get(page);
   if (!p) {
-    p = page.getTextContent();
+    p = page.getTextContent().catch((err) => {
+      textCache.delete(page);
+      throw err;
+    });
     textCache.set(page, p);
   }
   return p;
@@ -24,17 +27,22 @@ const indexCache = new WeakMap<PDFPageProxy, Promise<IndexedPage>>();
 function indexPage(page: PDFPageProxy): Promise<IndexedPage> {
   let p = indexCache.get(page);
   if (!p) {
-    p = pageText(page).then((tc) => {
-      let text = "";
-      const items: IndexedPage["items"] = [];
-      for (const it of tc.items) {
-        if (!("str" in it)) continue;
-        items.push({ start: text.length, item: it });
-        text += it.str;
-        if (it.hasEOL) text += " ";
-      }
-      return { text: text.toLowerCase(), items };
-    });
+    p = pageText(page)
+      .then((tc) => {
+        let text = "";
+        const items: IndexedPage["items"] = [];
+        for (const it of tc.items) {
+          if (!("str" in it)) continue;
+          items.push({ start: text.length, item: it });
+          text += it.str;
+          if (it.hasEOL) text += " ";
+        }
+        return { text: text.toLowerCase(), items };
+      })
+      .catch((err) => {
+        indexCache.delete(page);
+        throw err;
+      });
     indexCache.set(page, p);
   }
   return p;

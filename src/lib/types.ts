@@ -731,6 +731,7 @@ export interface PaperIntelligenceSettings {
   embedderModelId: string | null;
   runtimeId: string | null;
   calibration: Calibration | null;
+  autoDownloadDeclined?: boolean;
 }
 
 export interface GpuInfo {

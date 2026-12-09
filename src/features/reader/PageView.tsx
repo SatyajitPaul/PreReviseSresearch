@@ -26,6 +26,7 @@ interface Props {
 }
 
 const NOTE_SIZE = 20;
+const MAX_CANVAS_PIXELS = 8_000_000;
 
 export const PageView = memo(function PageView({
   page,
@@ -58,7 +59,7 @@ export const PageView = memo(function PageView({
     if (!el || !root) return;
     const io = new IntersectionObserver(([e]) => setVisible(e.isIntersecting), {
       root,
-      rootMargin: "1200px 0px",
+      rootMargin: "700px 0px",
     });
     io.observe(el);
     return () => io.disconnect();
@@ -71,14 +72,21 @@ export const PageView = memo(function PageView({
     if (!visible) {
       c.width = 0;
       c.height = 0;
+      page.cleanup();
       return;
     }
     let cancelled = false;
-    const dpr = window.devicePixelRatio || 1;
-    const rvp = page.getViewport({ scale: scale * dpr });
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    let renderScale = scale * dpr;
+    const baseVp = page.getViewport({ scale: 1 });
+    const pixels = baseVp.width * renderScale * (baseVp.height * renderScale);
+    if (pixels > MAX_CANVAS_PIXELS && pixels > 0) {
+      renderScale *= Math.sqrt(MAX_CANVAS_PIXELS / pixels);
+    }
+    const rvp = page.getViewport({ scale: renderScale });
     const off = document.createElement("canvas");
-    off.width = Math.floor(rvp.width);
-    off.height = Math.floor(rvp.height);
+    off.width = Math.max(1, Math.floor(rvp.width));
+    off.height = Math.max(1, Math.floor(rvp.height));
     const task: RenderTask = page.render({ canvasContext: off.getContext("2d")!, viewport: rvp });
     task.promise
       .then(() => {
@@ -88,7 +96,11 @@ export const PageView = memo(function PageView({
         cc.height = off.height;
         cc.getContext("2d")!.drawImage(off, 0, 0);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        off.width = 0;
+        off.height = 0;
+      });
     return () => {
       cancelled = true;
       task.cancel();
@@ -304,11 +316,19 @@ function DrawOverlay({
           height: Math.abs(p.y - s.y),
         });
       }}
-      onPointerUp={() => {
-        const d = drag;
+      onPointerUp={(e) => {
+        const s = start.current;
         start.current = null;
         setDrag(null);
-        if (d && d.width > 6 && d.height > 6) onArea(d);
+        if (!s) return;
+        const p = local(e);
+        const d: CssRect = {
+          left: Math.min(s.x, p.x),
+          top: Math.min(s.y, p.y),
+          width: Math.abs(p.x - s.x),
+          height: Math.abs(p.y - s.y),
+        };
+        if (d.width > 6 && d.height > 6) onArea(d);
       }}
       onPointerCancel={() => {
         start.current = null;

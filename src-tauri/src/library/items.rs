@@ -295,20 +295,55 @@ impl Library {
     }
 
     fn attach_relations(&self, items: &mut [Item]) -> AppResult<()> {
-        let mut tag_stmt = self.conn.prepare_cached(
-            "SELECT t.name FROM tags t JOIN item_tags it ON it.tag_id = t.id
-             WHERE it.item_id = ?1 ORDER BY t.name",
-        )?;
-        let mut col_stmt = self
-            .conn
-            .prepare_cached("SELECT collection_id FROM collection_items WHERE item_id = ?1")?;
-        for item in items.iter_mut() {
+        if items.is_empty() {
+            return Ok(());
+        }
+        if items.len() == 1 {
+            let item = &mut items[0];
+            let mut tag_stmt = self.conn.prepare_cached(
+                "SELECT t.name FROM tags t JOIN item_tags it ON it.tag_id = t.id
+                 WHERE it.item_id = ?1 ORDER BY t.name",
+            )?;
+            let mut col_stmt = self
+                .conn
+                .prepare_cached("SELECT collection_id FROM collection_items WHERE item_id = ?1")?;
             item.tags = tag_stmt
                 .query_map([item.id], |r| r.get(0))?
                 .collect::<Result<_, _>>()?;
             item.collection_ids = col_stmt
                 .query_map([item.id], |r| r.get(0))?
                 .collect::<Result<_, _>>()?;
+            return Ok(());
+        }
+
+        // Batched load avoids 2N+1 queries when listing large libraries.
+        let mut by_id: std::collections::HashMap<i64, usize> =
+            std::collections::HashMap::with_capacity(items.len());
+        for (idx, it) in items.iter().enumerate() {
+            by_id.insert(it.id, idx);
+        }
+
+        let mut tag_stmt = self.conn.prepare_cached(
+            "SELECT it.item_id, t.name FROM item_tags it JOIN tags t ON t.id = it.tag_id
+             ORDER BY it.item_id, t.name",
+        )?;
+        let tag_rows = tag_stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        for row in tag_rows {
+            let (item_id, name) = row?;
+            if let Some(&idx) = by_id.get(&item_id) {
+                items[idx].tags.push(name);
+            }
+        }
+
+        let mut col_stmt = self
+            .conn
+            .prepare_cached("SELECT item_id, collection_id FROM collection_items")?;
+        let col_rows = col_stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
+        for row in col_rows {
+            let (item_id, col_id) = row?;
+            if let Some(&idx) = by_id.get(&item_id) {
+                items[idx].collection_ids.push(col_id);
+            }
         }
         Ok(())
     }

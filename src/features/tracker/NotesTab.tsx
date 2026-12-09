@@ -16,6 +16,7 @@ import { AiScoreBadge } from "@/components/AiDetectorPanel";
 import { Button, Input } from "@/components/ui";
 import { toast } from "@/components/toast";
 import { errorMessage } from "@/lib/ipc";
+import { BEFORE_UPDATE_EVENT } from "@/lib/updater";
 import {
   useCreateProjectTask,
   useDeleteProjectTask,
@@ -27,18 +28,27 @@ import {
 } from "@/lib/queries";
 import type { Project } from "@/lib/types";
 
-const NOTE_TEMPLATES: { label: string; snippet: string }[] = [
+function localDateIso(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+const NOTE_TEMPLATES: { label: string; build: () => string }[] = [
   {
     label: "+ Meeting notes",
-    snippet: "\n## Meeting — " + new Date().toISOString().slice(0, 10) + "\n- Attendees:\n- Key feedback:\n- Next actions:\n",
+    build: () => `\n## Meeting — ${localDateIso()}\n- Attendees:\n- Key feedback:\n- Next actions:\n`,
   },
   {
     label: "+ Experiment log",
-    snippet: "\n## Experiment Log\n- Dataset / split:\n- Setup / hyperparams:\n- Result:\n- Takeaway:\n",
+    build: () => "\n## Experiment Log\n- Dataset / split:\n- Setup / hyperparams:\n- Result:\n- Takeaway:\n",
   },
   {
     label: "+ Abstract draft",
-    snippet: "\n## Abstract Draft\n- **Context / Problem:** \n- **Gap:** \n- **Method:** \n- **Key Results:** \n- **Impact:** \n",
+    build: () =>
+      "\n## Abstract Draft\n- **Context / Problem:** \n- **Gap:** \n- **Method:** \n- **Key Results:** \n- **Impact:** \n",
   },
 ];
 
@@ -63,35 +73,57 @@ export function NotesTab({
   const [newTodo, setNewTodo] = useState("");
   const initializedFor = useRef<number | null>(null);
   const timer = useRef<number | null>(null);
+  const pendingBody = useRef<string | null>(null);
+  const saveNoteRef = useRef(saveNote);
+  saveNoteRef.current = saveNote;
 
   useEffect(() => {
     if (note === undefined) return;
     if (initializedFor.current !== project.id) {
       initializedFor.current = project.id;
+      pendingBody.current = null;
       setBody(note?.body ?? "");
     }
   }, [note, project.id]);
 
-  const flushSave = (nextBody: string) => {
-    if (timer.current) clearTimeout(timer.current);
+  const flushSave = (nextBody?: string) => {
+    if (timer.current) {
+      clearTimeout(timer.current);
+      timer.current = null;
+    }
+    const payload = nextBody !== undefined ? nextBody : pendingBody.current;
+    if (payload === null) return;
+    pendingBody.current = null;
     setSavedState("saving");
-    saveNote.mutate(nextBody, {
+    saveNoteRef.current.mutate(payload, {
       onSuccess: () => setSavedState("saved"),
       onError: (e) => {
+        pendingBody.current ??= payload;
         setSavedState("idle");
         toast.error(errorMessage(e));
       },
     });
   };
+  const flushRef = useRef(flushSave);
+  flushRef.current = flushSave;
 
   const onBodyChange = (next: string) => {
     setBody(next);
+    pendingBody.current = next;
     setSavedState("saving");
     if (timer.current) clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => flushSave(next), 650);
+    timer.current = window.setTimeout(() => flushRef.current(), 650);
   };
 
-  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  // Flush any pending unsaved edits when leaving the tab, switching projects, or updating.
+  useEffect(() => {
+    const onBeforeUpdate = () => flushRef.current();
+    window.addEventListener(BEFORE_UPDATE_EVENT, onBeforeUpdate);
+    return () => {
+      window.removeEventListener(BEFORE_UPDATE_EVENT, onBeforeUpdate);
+      flushRef.current();
+    };
+  }, [project.id]);
 
   function addTodo() {
     const t = newTodo.trim();
@@ -170,7 +202,7 @@ export function NotesTab({
                   <button
                     key={tpl.label}
                     type="button"
-                    onClick={() => onBodyChange((body ? body.trimEnd() + "\n" : "") + tpl.snippet)}
+                    onClick={() => onBodyChange((body ? body.trimEnd() + "\n" : "") + tpl.build())}
                     className="rounded border border-line bg-sunken/60 px-2 py-0.5 text-[11px] text-muted hover:border-accent hover:text-ink"
                   >
                     {tpl.label}

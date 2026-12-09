@@ -30,9 +30,11 @@ export function usePdfDrop() {
   const select = useLibraryUi((s) => s.select);
 
   useEffect(() => {
+    let disposed = false;
     let unlisten: (() => void) | undefined;
     getCurrentWebview()
       .onDragDropEvent(async (event) => {
+        if (disposed) return;
         const p = event.payload;
         if (p.type === "enter" || p.type === "over") setDragging(true);
         else if (p.type === "leave") setDragging(false);
@@ -70,8 +72,14 @@ export function usePdfDrop() {
             );
         }
       })
-      .then((fn) => (unlisten = fn));
-    return () => unlisten?.();
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
   }, [refresh, select]);
 
   return { dragging, importing };

@@ -14,7 +14,6 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { AiScoreBadge } from "@/components/AiDetectorPanel";
 import { Button, Input, Select } from "@/components/ui";
 import { toast } from "@/components/toast";
 import { writeText } from "@/features/library/clipboard";
@@ -258,13 +257,6 @@ export function RelatedPapersTab({ project }: { project: Project }) {
                       >
                         {p.item.readStatus === "unread" ? "To read" : p.item.readStatus}
                       </span>
-                      {p.item.pdfPath && (
-                        <AiScoreBadge
-                          score={p.item.aiScore}
-                          compact
-                          onClick={() => navigate(`/read/${p.item.id}?ai=1`)}
-                        />
-                      )}
                     </div>
                     <div className="mt-1 text-[12px] text-muted">
                       {authorShort(p.item.authors)}

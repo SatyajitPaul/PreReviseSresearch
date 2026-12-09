@@ -805,6 +805,7 @@ export class WebRtcYjsProvider {
       const offer = await link.pc.createOffer();
       if (this.destroyed) return;
       await link.pc.setLocalDescription(offer);
+      if (this.destroyed) return;
       this.sendSignaling({
         type: "signal",
         to: remotePeerId,
@@ -834,10 +835,13 @@ export class WebRtcYjsProvider {
     try {
       if (payload.type === "offer" && payload.sdp) {
         await link.pc.setRemoteDescription({ type: "offer", sdp: payload.sdp });
+        if (this.destroyed) return;
         await this.flushIceCandidates(link);
+        if (this.destroyed) return;
         const answer = await link.pc.createAnswer();
         if (this.destroyed) return;
         await link.pc.setLocalDescription(answer);
+        if (this.destroyed) return;
         this.sendSignaling({
           type: "signal",
           to: from,
@@ -852,6 +856,7 @@ export class WebRtcYjsProvider {
       if (payload.type === "answer" && payload.sdp) {
         if (link.pc.signalingState === "have-local-offer") {
           await link.pc.setRemoteDescription({ type: "answer", sdp: payload.sdp });
+          if (this.destroyed) return;
           await this.flushIceCandidates(link);
         }
         return;
@@ -887,6 +892,16 @@ export class WebRtcYjsProvider {
   }
 
   private attachDataChannel(link: PeerLink, dc: RTCDataChannel): void {
+    if (link.dc && link.dc !== dc) {
+      try {
+        link.dc.onopen = null;
+        link.dc.onmessage = null;
+        link.dc.onclose = null;
+        link.dc.close();
+      } catch {
+        // Ignore already-closed channels.
+      }
+    }
     link.dc = dc;
     dc.binaryType = "arraybuffer";
 

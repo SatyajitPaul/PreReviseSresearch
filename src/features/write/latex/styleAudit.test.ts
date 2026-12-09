@@ -73,4 +73,17 @@ describe("auditLatexStyle", () => {
     expect(issues[0].kind).toBe("hyphenation");
     expect(issues[0].fix?.replacement).toBe("real-time");
   });
+
+  it("distinguishes escaped percent (\\%) from line-break plus comment (\\\\%)", () => {
+    const src = [
+      "\\begin{document}",
+      "Accuracy reached 95\\% on the the test set.",
+      "End of row \\\\% comment with duplicate word word ignored.",
+      "\\end{document}",
+    ].join("\n");
+    const dups = auditLatexStyle(src).filter((i) => i.kind === "duplicate");
+    expect(dups).toHaveLength(1);
+    expect(dups[0].line).toBe(2);
+    expect(dups[0].message).toContain("the the");
+  });
 });

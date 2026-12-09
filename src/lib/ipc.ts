@@ -471,6 +471,8 @@ export const api = {
   /** Starts a background download (runtime + default embedder if missing + this model). Returns the job id. */
   assistantDownloadModel: (modelId: string) =>
     invoke<string>("assistant_download_model", { modelId }),
+  /** Quietly fetches the tiny starter model in the background if none is installed yet. */
+  assistantEnsureStarterModel: () => invoke<string | null>("assistant_ensure_starter_model"),
   /** Cancels (pauses) a job; a later download of the same model resumes from the partial file. */
   assistantCancelJob: (jobId: string) => invoke<void>("assistant_cancel_job", { jobId }),
   assistantCalibrate: (modelId: string) =>

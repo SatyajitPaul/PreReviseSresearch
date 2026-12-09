@@ -37,6 +37,12 @@ pub async fn assistant_download_model(app: AppHandle, model_id: String) -> AppRe
     service::start_download(&app, model_id).await
 }
 
+/// Quietly downloads the tiny starter model in the background if no generator is installed yet.
+#[tauri::command]
+pub async fn assistant_ensure_starter_model(app: AppHandle) -> AppResult<Option<String>> {
+    service::ensure_starter_model(&app).await
+}
+
 #[tauri::command]
 pub async fn assistant_cancel_job(rt: State<'_, AssistantRuntime>, job_id: String) -> AppResult<()> {
     rt.cancel_job(&job_id);

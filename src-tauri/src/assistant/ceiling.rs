@@ -15,7 +15,16 @@ fn floor_half(x: f64) -> f64 {
 ///   "Your computer may slow down while Paper Intelligence works. {reserve} GB of memory stays reserved for other apps."
 pub fn propose(profile: &DeviceProfile, mode: CeilingMode) -> CeilingProposal {
     let total = profile.total_ram_gb.max(0.0);
-    let reserve_gb = (total * 0.25).max(3.0);
+    // On 8+ GB systems keep at least max(3 GB, 25%) for the OS. On 4 GB systems (often
+    // reporting 3.5–3.9 GB usable after integrated GPU carve-out), reserve 1.75–2.75 GB
+    // so Balanced mode still gets 1 GB for the 0.6B starter model without starving the OS.
+    let reserve_gb = if total >= 8.0 {
+        (total * 0.25).max(3.0)
+    } else if total >= 3.0 {
+        ((total * 0.45 * 4.0).round() / 4.0).clamp(1.75, 3.0)
+    } else {
+        3.0
+    };
     let usable = (total - reserve_gb).max(0.0);
     let p = profile.physical_cores;
     let strong_gpu = match profile.device_class {

@@ -175,8 +175,8 @@ pub async fn download_file(
             .get(reqwest::header::CONTENT_RANGE)
             .and_then(|v| v.to_str().ok())
             .and_then(content_range_start);
-        if start.is_some_and(|s| s != existing) {
-            // The server resumed from somewhere else; start over next time.
+        if start != Some(existing) {
+            // Missing or mismatched Content-Range on HTTP 206; start over next time.
             let _ = std::fs::remove_file(&part);
             return Err(AppError::msg(format!(
                 "The server couldn't resume {}. Please try again.",

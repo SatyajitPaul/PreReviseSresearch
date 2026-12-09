@@ -304,7 +304,7 @@ pub fn extract_pdf_paragraphs(raw: &str) -> Vec<TextBlock> {
                 acc.push(' ');
             }
             acc.push_str(&norm);
-            if tokenize_words(&acc).len() >= 65 {
+            if count_words(&acc) >= 65 {
                 blocks.push(TextBlock {
                     file: None,
                     start_line: None,
@@ -317,7 +317,7 @@ pub fn extract_pdf_paragraphs(raw: &str) -> Vec<TextBlock> {
         }
         cur_off += para.len() + 2;
     }
-    if tokenize_words(&acc).len() >= 25 {
+    if count_words(&acc) >= 25 {
         blocks.push(TextBlock {
             file: None,
             start_line: None,
@@ -332,13 +332,15 @@ pub fn extract_pdf_paragraphs(raw: &str) -> Vec<TextBlock> {
     if blocks.is_empty() {
         let sents = split_sentences(&body);
         let mut chunk = String::new();
+        let mut chunk_words = 0usize;
         let mut chunk_start = 0usize;
         for s in sents {
             if !chunk.is_empty() {
                 chunk.push(' ');
             }
+            chunk_words += count_words(&s);
             chunk.push_str(&s);
-            if tokenize_words(&chunk).len() >= 75 {
+            if chunk_words >= 75 {
                 let len = chunk.len();
                 blocks.push(TextBlock {
                     file: None,
@@ -348,10 +350,11 @@ pub fn extract_pdf_paragraphs(raw: &str) -> Vec<TextBlock> {
                     end_offset: chunk_start + len,
                     text: std::mem::take(&mut chunk),
                 });
+                chunk_words = 0;
                 chunk_start += len + 1;
             }
         }
-        if tokenize_words(&chunk).len() >= 25 {
+        if chunk_words >= 25 {
             let len = chunk.len();
             blocks.push(TextBlock {
                 file: None,
@@ -446,6 +449,19 @@ const AI_DISCOURSE: &[&str] = &[
     "essentially",
 ];
 
+fn count_words(text: &str) -> usize {
+    text.split(|c: char| !c.is_alphanumeric() && c != '\'' && c != '-')
+        .map(|w| w.trim_matches(['\'', '-']))
+        .filter(|w| w.chars().any(char::is_alphabetic))
+        .count()
+}
+
+fn ends_with_ascii_ci(s: &str, suffix: &str) -> bool {
+    let sb = s.as_bytes();
+    let su = suffix.as_bytes();
+    sb.len() >= su.len() && sb[sb.len() - su.len()..].eq_ignore_ascii_case(su)
+}
+
 fn tokenize_words(text: &str) -> Vec<String> {
     text.split(|c: char| !c.is_alphanumeric() && c != '\'' && c != '-')
         .map(|w| w.trim_matches(['\'', '-']).to_lowercase())
@@ -456,24 +472,24 @@ fn tokenize_words(text: &str) -> Vec<String> {
 fn split_sentences(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
-    let chars: Vec<char> = text.chars().collect();
-    for (i, &ch) in chars.iter().enumerate() {
+    let mut iter = text.chars().peekable();
+    while let Some(ch) = iter.next() {
         cur.push(ch);
         if matches!(ch, '.' | '!' | '?') {
-            let next_ok = i + 1 >= chars.len() || chars[i + 1].is_whitespace();
+            let next_ok = iter.peek().is_none_or(|c| c.is_whitespace());
             let trimmed = cur.trim();
             // Avoid splitting on common academic abbreviations (e.g., i.e., Fig., Eq., al.).
             let is_abbrev = ["e.g.", "i.e.", "al.", "fig.", "eq.", "sec.", "vs.", "dr.", "prof."]
                 .iter()
-                .any(|a| trimmed.to_lowercase().ends_with(a));
-            if next_ok && !is_abbrev && tokenize_words(trimmed).len() >= 3 {
+                .any(|a| ends_with_ascii_ci(trimmed, a));
+            if next_ok && !is_abbrev && count_words(trimmed) >= 3 {
                 out.push(trimmed.to_string());
                 cur.clear();
             }
         }
     }
     let rem = cur.trim();
-    if tokenize_words(rem).len() >= 3 {
+    if count_words(rem) >= 3 {
         out.push(rem.to_string());
     }
     out
@@ -749,16 +765,25 @@ fn score_tfidf(text: &str, model: &HybridModel) -> (f64, Vec<(String, f64)>) {
             *tf_word.entry(w.clone()).or_default() += 1;
         }
     }
+    let mut ngram_buf = String::with_capacity(48);
     for win in words.windows(2) {
-        let bg = format!("{} {}", win[0], win[1]);
-        if model.word_ngrams.contains_key(&bg) {
-            *tf_word.entry(bg).or_default() += 1;
+        ngram_buf.clear();
+        ngram_buf.push_str(&win[0]);
+        ngram_buf.push(' ');
+        ngram_buf.push_str(&win[1]);
+        if model.word_ngrams.contains_key(&ngram_buf) {
+            *tf_word.entry(ngram_buf.clone()).or_default() += 1;
         }
     }
     for win in words.windows(3) {
-        let tg = format!("{} {} {}", win[0], win[1], win[2]);
-        if model.word_ngrams.contains_key(&tg) {
-            *tf_word.entry(tg).or_default() += 1;
+        ngram_buf.clear();
+        ngram_buf.push_str(&win[0]);
+        ngram_buf.push(' ');
+        ngram_buf.push_str(&win[1]);
+        ngram_buf.push(' ');
+        ngram_buf.push_str(&win[2]);
+        if model.word_ngrams.contains_key(&ngram_buf) {
+            *tf_word.entry(ngram_buf.clone()).or_default() += 1;
         }
     }
 

@@ -20,17 +20,15 @@ import {
   X,
 } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { openPath } from "@tauri-apps/plugin-opener";
 import type { PDFPageProxy } from "pdfjs-dist";
-import { AiDetectorPanel, AiScoreBadge } from "@/components/AiDetectorPanel";
 import { Button, EmptyState } from "@/components/ui";
 import { toast } from "@/components/toast";
 import { api, errorMessage } from "@/lib/ipc";
 import { authorShort } from "@/lib/format";
 import {
-  useAnalyzeItemAi,
   useAnnotations,
   useCreateAnnotation,
   useDeleteAnnotation,
@@ -40,8 +38,6 @@ import {
 } from "@/lib/queries";
 import {
   ANNOTATION_COLORS,
-  type AiFlaggedSpan,
-  type AiReport,
   type Annotation,
   type AnnotationColor,
   type AnnotationInput,
@@ -109,11 +105,6 @@ function Reader({ item }: { item: Item }) {
   const [popover, setPopover] = useState<Popover | null>(null);
   const [findOpen, setFindOpen] = useState(false);
   const findInput = useRef<HTMLInputElement>(null);
-  const [searchParams] = useSearchParams();
-  const analyzeAi = useAnalyzeItemAi(item.id);
-  const [aiReport, setAiReport] = useState<AiReport | null>(null);
-  const [aiOpen, setAiOpen] = useState(false);
-  const autoAiDone = useRef(false);
 
   const tool = useReaderUi((s) => s.tool);
   const color = useReaderUi((s) => s.color);
@@ -188,6 +179,7 @@ function Reader({ item }: { item: Item }) {
   }, [scroller, tops]);
 
   const raf = useRef(0);
+  useEffect(() => () => cancelAnimationFrame(raf.current), []);
   const onScroll = useCallback(() => {
     cancelAnimationFrame(raf.current);
     raf.current = requestAnimationFrame(() => {
@@ -352,6 +344,15 @@ function Reader({ item }: { item: Item }) {
     }, 0);
   }
 
+  // Ensure `.selecting` is cleared even if the user releases the mouse button outside the scroller.
+  useEffect(() => {
+    const clearSelecting = () => {
+      content.current?.querySelectorAll(".textLayer.selecting").forEach((l) => l.classList.remove("selecting"));
+    };
+    window.addEventListener("mouseup", clearSelecting);
+    return () => window.removeEventListener("mouseup", clearSelecting);
+  }, []);
+
   function onMouseDown(e: React.MouseEvent) {
     if ((e.target as HTMLElement).closest("[data-popover]")) return;
     setPopover(null);
@@ -446,61 +447,6 @@ function Reader({ item }: { item: Item }) {
     setFindOpen(false);
     useReaderUi.getState().setFindHit(null);
   };
-
-  // ---------- M9: Offline AI Detector for PDF ----------
-  const runAiScan = useCallback(async () => {
-    setAiOpen(true);
-    try {
-      const rep = await analyzeAi.mutateAsync();
-      setAiReport(rep);
-    } catch (e) {
-      toast.error(errorMessage(e));
-    }
-  }, [analyzeAi]);
-
-  useEffect(() => {
-    if (searchParams.get("ai") === "1" && !autoAiDone.current) {
-      autoAiDone.current = true;
-      void runAiScan();
-    }
-  }, [searchParams, runAiScan]);
-
-  const highlightAiSpanInPdf = useCallback(
-    async (span: AiFlaggedSpan) => {
-      if (!pdf) return;
-      const words = span.excerpt
-        .replace(/[“…]/g, "")
-        .split(/\s+/)
-        .filter((w) => w.length > 1);
-      const candidates = [
-        words.slice(0, 7).join(" "),
-        words.slice(2, 8).join(" "),
-        words.slice(0, 4).join(" "),
-      ].filter((s) => s.length >= 12);
-
-      for (const q of candidates) {
-        const found = await findInPdf(pdf.numPages, getPage, q, () => false, () => {});
-        if (found.length > 0) {
-          const hit = found[0];
-          useReaderUi.getState().setFindHit(hit);
-          if (scroller) {
-            try {
-              const page = await getPage(hit.page - 1);
-              const vp = page.getViewport({ scale: layout.current.scale });
-              const [r] = pdfRectsToCss(hit.rects.slice(0, 1), vp);
-              const y = layout.current.tops[hit.page - 1] + (r?.top ?? 0);
-              scroller.scrollTo({ top: Math.max(0, y - scroller.clientHeight / 3), behavior: "smooth" });
-            } catch {
-              gotoPage(hit.page);
-            }
-          }
-          return;
-        }
-      }
-      toast.info("Couldn't pinpoint exact PDF coordinates for this passage (scanned or hyphenated text).");
-    },
-    [pdf, getPage, scroller, gotoPage],
-  );
 
   // ---------- keyboard ----------
   const keyState = useRef({ popover, findOpen, zoomStep });
@@ -654,16 +600,6 @@ function Reader({ item }: { item: Item }) {
         >
           <Search size={14} />
         </IconBtn>
-        <AiScoreBadge
-          score={aiReport?.overallScore ?? item.aiScore}
-          scanning={analyzeAi.isPending}
-          active={aiOpen}
-          compact
-          onClick={() => {
-            if (!aiReport) void runAiScan();
-            else setAiOpen((o) => !o);
-          }}
-        />
         <IconBtn title="Open in system viewer" onClick={openExternal}>
           <ExternalLink size={14} />
         </IconBtn>
@@ -779,21 +715,6 @@ function Reader({ item }: { item: Item }) {
             )}
           </div>
         </div>
-
-        {aiOpen && (
-          <div className="w-80 shrink-0 border-l border-line">
-            <AiDetectorPanel
-              report={aiReport}
-              scanning={analyzeAi.isPending}
-              onRescan={() => void runAiScan()}
-              onSelectSpan={(span) => void highlightAiSpanInPdf(span)}
-              onClose={() => {
-                setAiOpen(false);
-                useReaderUi.getState().setFindHit(null);
-              }}
-            />
-          </div>
-        )}
 
         {rightOpen && (
           <RightSidebar

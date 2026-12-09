@@ -31,6 +31,10 @@ use types::*;
 /// Version of the strict answer policy (§6). Bumped whenever the policy text changes.
 pub const POLICY_VERSION: &str = "pi-policy-1";
 
+/// Tiny starter generator automatically fetched in the background on first launch so even
+/// 4 GB RAM devices have a ready local model without inflating the installer bundle.
+pub const STARTER_MODEL_ID: &str = "qwen3-0.6b-q4km";
+
 /// Minimum generation speed for a model to count as supported after calibration.
 pub const MIN_TOKENS_PER_SECOND: f64 = 2.0;
 

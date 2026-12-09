@@ -31,6 +31,9 @@ export function ProjectsPage() {
     try {
       await api.deleteProject(id);
       qc.invalidateQueries({ queryKey: keys.projects });
+      qc.invalidateQueries({ queryKey: keys.trackerCards });
+      qc.invalidateQueries({ queryKey: keys.itemsUsage });
+      qc.invalidateQueries({ queryKey: keys.library });
     } catch (e) {
       toast.error(errorMessage(e));
     }

@@ -128,10 +128,54 @@ const HYPHEN_PAIRS: [string, string][] = [
   ["dataset", "data set"],
 ];
 
+// Precompiled lookup maps & regexes (allocated once at module load, never per audit).
+const US_TO_UK = new Map<string, string>(US_UK_PAIRS.map(([u, k]) => [u.toLowerCase(), k]));
+const UK_TO_US = new Map<string, string>(US_UK_PAIRS.map(([u, k]) => [k.toLowerCase(), u]));
+const ALL_SPELLING_RE = new RegExp(
+  `\\b(?:${US_UK_PAIRS.flatMap(([u, k]) => [u, k]).join("|")})\\b`,
+  "gi",
+);
+
+const COMPILED_REF_GROUPS = REF_GROUPS.map((grp) => ({
+  ...grp,
+  shortRe: new RegExp(`\\b(${grp.short.replace(".", "\\.")})`, "g"),
+  fullRe: new RegExp(`\\b(${grp.full})\\b`, "g"),
+}));
+const REF_TAIL_RE = /^[\s~]+(?:\d|\\(?:eq|auto|c)?ref\b)/i;
+
+const COMPILED_HYPHEN_PAIRS = HYPHEN_PAIRS.map(([formA, formB]) => ({
+  formA,
+  formB,
+  reA: new RegExp(`\\b${formA}\\b`, "gi"),
+  reB: new RegExp(`\\b${formB.replace(/\s+/g, "\\s+")}\\b`, "gi"),
+}));
+
+const ENV_RE =
+  /\\begin\{(verbatim|lstlisting|minted|equation|align|gather|multline|eqnarray|tikzcd|tikzpicture)\*?\}[\s\S]*?\\end\{\1\*?\}/g;
+const MATH_RE =
+  /\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|(?:^|[^\\])(?:\\\\)*\$[^$\n]+?(?:^|[^\\])(?:\\\\)*\$/g;
+const CMD_WITH_ARG_RE =
+  /\\(?:cite[a-z]*|ref|eqref|autoref|cref|Cref|label|includegraphics|bibliography[a-z]*|usepackage|documentclass|input|include|url|href|begin|end|newacronym|acrodef|DeclareAcronym|newcommand|renewcommand|def)\*?(\[[^\]]*\])*(\{[^}]*\})+/g;
+const CMD_RE = /\\[a-zA-Z@]+\*?/g;
+const NEWACRONYM_RE = /\\newacronym\{[^}]*\}\{([A-Z][A-Z0-9-]{1,9})\}/g;
+const ACRODEF_RE = /\\acrodef\{([A-Z][A-Z0-9-]{1,9})\}/g;
+const SHORT_ACR_RE = /short\s*=\s*\{?([A-Z][A-Z0-9-]{1,9})\}?/g;
+const DUP_WORD_RE = /\b([a-zA-Z]{2,})([ \t]+)(\1)\b/gi;
+const ACRONYM_RE = /\b([A-Z]{2,8})(s?)\b/g;
+
 interface ProseSpan {
   text: string;
   start: number; // character offset in original document
   line: number; // 1-based
+}
+
+/** True if the character at `idx` is preceded by an odd number of backslashes (`\%`, `\$`). */
+function isEscaped(source: string, idx: number): boolean {
+  let slashes = 0;
+  for (let j = idx - 1; j >= 0 && source.charCodeAt(j) === 92; j--) {
+    slashes++;
+  }
+  return (slashes & 1) === 1;
 }
 
 /**
@@ -139,10 +183,14 @@ interface ProseSpan {
  * style-audited, preserving exact character offsets so fixes map 1:1 back to the editor!
  */
 function buildMaskedProse(source: string): string {
-  const chars = source.split("");
+  const len = source.length;
+  const codes = new Uint16Array(len);
+  for (let i = 0; i < len; i++) codes[i] = source.charCodeAt(i);
   const maskRange = (from: number, to: number) => {
-    for (let i = Math.max(0, from); i < Math.min(chars.length, to); i++) {
-      if (chars[i] !== "\n") chars[i] = " ";
+    const start = Math.max(0, from);
+    const end = Math.min(len, to);
+    for (let i = start; i < end; i++) {
+      if (codes[i] !== 10) codes[i] = 32; // preserve '\n' (10), replace others with ' ' (32)
     }
   };
 
@@ -153,46 +201,48 @@ function buildMaskedProse(source: string): string {
   }
   const endDocIdx = source.indexOf("\\end{document}");
   if (endDocIdx >= 0) {
-    maskRange(endDocIdx, source.length);
+    maskRange(endDocIdx, len);
   }
 
-  // Mask comments (% to end of line, skipping \%).
-  for (let i = 0; i < source.length; i++) {
-    if (source[i] === "%" && (i === 0 || source[i - 1] !== "\\")) {
+  // Mask comments (% to end of line, honoring \\% vs \%).
+  for (let i = 0; i < len; i++) {
+    if (source.charCodeAt(i) === 37 /* '%' */ && !isEscaped(source, i)) {
       let end = source.indexOf("\n", i);
-      if (end < 0) end = source.length;
+      if (end < 0) end = len;
       maskRange(i, end);
       i = end;
     }
   }
 
   // Mask verbatim/lstlisting/minted/equation/align/math environments.
-  const envRe =
-    /\\begin\{(verbatim|lstlisting|minted|equation|align|gather|multline|eqnarray|tikzcd|tikzpicture)\*?\}[\s\S]*?\\end\{\1\*?\}/g;
-  for (const m of source.matchAll(envRe)) {
+  for (const m of source.matchAll(ENV_RE)) {
     maskRange(m.index!, m.index! + m[0].length);
   }
 
   // Mask display & inline math: $$...$$, \[...\], \(...\), $...$
-  const mathRe = /\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|(?<!\\)\$[^$\n]+(?<!\\)\$/g;
-  for (const m of source.matchAll(mathRe)) {
-    maskRange(m.index!, m.index! + m[0].length);
+  for (const m of source.matchAll(MATH_RE)) {
+    const raw = m[0];
+    const lead = raw.startsWith("$") || raw.startsWith("\\") ? 0 : 1;
+    maskRange(m.index! + lead, m.index! + raw.length);
   }
 
   // Mask command arguments whose contents are keys/paths/macros, not prose.
-  const cmdWithArgRe =
-    /\\(?:cite[a-z]*|ref|eqref|autoref|cref|Cref|label|includegraphics|bibliography[a-z]*|usepackage|documentclass|input|include|url|href|begin|end|newacronym|acrodef|DeclareAcronym|newcommand|renewcommand|def)\*?(\[[^\]]*\])*(\{[^}]*\})+/g;
-  for (const m of source.matchAll(cmdWithArgRe)) {
+  for (const m of source.matchAll(CMD_WITH_ARG_RE)) {
     maskRange(m.index!, m.index! + m[0].length);
   }
 
   // Mask remaining bare \commands (leaving {prose} inside \textbf{prose}, \emph{prose}, etc. intact).
-  const cmdRe = /\\[a-zA-Z@]+\*?/g;
-  for (const m of source.matchAll(cmdRe)) {
+  for (const m of source.matchAll(CMD_RE)) {
     maskRange(m.index!, m.index! + m[0].length);
   }
 
-  return chars.join("");
+  // Convert Uint16Array back to string in chunks to avoid call-stack limits.
+  const chunks: string[] = [];
+  const CHUNK = 16384;
+  for (let i = 0; i < len; i += CHUNK) {
+    chunks.push(String.fromCharCode(...codes.subarray(i, Math.min(len, i + CHUNK))));
+  }
+  return chunks.join("");
 }
 
 function buildLineStarts(text: string): number[] {
@@ -225,13 +275,13 @@ function matchCase(original: string, target: string): string {
 function collectDefinedAcronyms(source: string): Set<string> {
   const defined = new Set<string>();
   // \newacronym{key}{ACR}{...}, \acrodef{ACR}{...}, \DeclareAcronym{key}{short=ACR,...}
-  for (const m of source.matchAll(/\\newacronym\{[^}]*\}\{([A-Z][A-Z0-9-]{1,9})\}/g)) {
+  for (const m of source.matchAll(NEWACRONYM_RE)) {
     defined.add(m[1]);
   }
-  for (const m of source.matchAll(/\\acrodef\{([A-Z][A-Z0-9-]{1,9})\}/g)) {
+  for (const m of source.matchAll(ACRODEF_RE)) {
     defined.add(m[1]);
   }
-  for (const m of source.matchAll(/short\s*=\s*\{?([A-Z][A-Z0-9-]{1,9})\}?/g)) {
+  for (const m of source.matchAll(SHORT_ACR_RE)) {
     defined.add(m[1]);
   }
   return defined;
@@ -246,8 +296,7 @@ export function auditLatexStyle(source: string): StyleIssue[] {
   let seq = 0;
 
   // 1. Duplicate consecutive words ("the the", "is is")
-  const dupRe = /\b([a-zA-Z]{2,})([ \t]+)(\1)\b/gi;
-  for (const m of masked.matchAll(dupRe)) {
+  for (const m of masked.matchAll(DUP_WORD_RE)) {
     const word = m[1];
     const start = m.index!;
     const end = start + m[0].length;
@@ -272,8 +321,7 @@ export function auditLatexStyle(source: string): StyleIssue[] {
   const preDefined = collectDefinedAcronyms(source);
   const seenAcronyms = new Set<string>();
   // Look for standalone 2-8 char all-caps tokens (allowing trailing 's' plural like LLMs).
-  const acrRe = /\b([A-Z]{2,8})(s?)\b/g;
-  for (const m of masked.matchAll(acrRe)) {
+  for (const m of masked.matchAll(ACRONYM_RE)) {
     const base = m[1];
     const start = m.index!;
     if (COMMON_ACRONYMS.has(base) || preDefined.has(base) || seenAcronyms.has(base)) continue;
@@ -310,28 +358,31 @@ export function auditLatexStyle(source: string): StyleIssue[] {
   const usHits: Hit[] = [];
   const ukHits: Hit[] = [];
 
-  for (const [us, uk] of US_UK_PAIRS) {
-    const usRe = new RegExp(`\\b${us}\\b`, "gi");
-    const ukRe = new RegExp(`\\b${uk}\\b`, "gi");
-    for (const m of masked.matchAll(usRe)) {
-      const from = m.index!;
+  // Single-pass scan for all US/UK spelling pairs.
+  for (const m of masked.matchAll(ALL_SPELLING_RE)) {
+    const raw = m[0];
+    const lower = raw.toLowerCase();
+    const from = m.index!;
+    const ukEquiv = US_TO_UK.get(lower);
+    if (ukEquiv) {
       usHits.push({
         from,
-        to: from + m[0].length,
-        raw: m[0],
+        to: from + raw.length,
+        raw,
         line: offsetToLine(lineStarts, from),
-        replacement: matchCase(m[0], uk),
+        replacement: matchCase(raw, ukEquiv),
       });
-    }
-    for (const m of masked.matchAll(ukRe)) {
-      const from = m.index!;
-      ukHits.push({
-        from,
-        to: from + m[0].length,
-        raw: m[0],
-        line: offsetToLine(lineStarts, from),
-        replacement: matchCase(m[0], us),
-      });
+    } else {
+      const usEquiv = UK_TO_US.get(lower);
+      if (usEquiv) {
+        ukHits.push({
+          from,
+          to: from + raw.length,
+          raw,
+          line: offsetToLine(lineStarts, from),
+          replacement: matchCase(raw, usEquiv),
+        });
+      }
     }
   }
 
@@ -359,25 +410,21 @@ export function auditLatexStyle(source: string): StyleIssue[] {
   }
 
   // 4. Inconsistent Fig./Figure, Tab./Table, Eq./Equation, Sec./Section references
-  for (const grp of REF_GROUPS) {
-    const shortEsc = grp.short.replace(".", "\\.");
-    const shortRe = new RegExp(`\\b(${shortEsc})`, "g");
-    const fullRe = new RegExp(`\\b(${grp.full})\\b`, "g");
-    const refTailRe = /^[\s~]+(?:\d|\\(?:eq|auto|c)?ref\b)/i;
+  for (const grp of COMPILED_REF_GROUPS) {
     const shortHits: ProseSpan[] = [];
     const fullHits: ProseSpan[] = [];
 
-    for (const m of masked.matchAll(shortRe)) {
+    for (const m of masked.matchAll(grp.shortRe)) {
       const start = m.index!;
       const tail = source.slice(start + m[1].length, start + m[1].length + 20);
-      if (refTailRe.test(tail)) {
+      if (REF_TAIL_RE.test(tail)) {
         shortHits.push({ text: m[1], start, line: offsetToLine(lineStarts, start) });
       }
     }
-    for (const m of masked.matchAll(fullRe)) {
+    for (const m of masked.matchAll(grp.fullRe)) {
       const start = m.index!;
       const tail = source.slice(start + m[1].length, start + m[1].length + 20);
-      if (refTailRe.test(tail)) {
+      if (REF_TAIL_RE.test(tail)) {
         fullHits.push({ text: m[1], start, line: offsetToLine(lineStarts, start) });
       }
     }
@@ -406,9 +453,7 @@ export function auditLatexStyle(source: string): StyleIssue[] {
   }
 
   // 5. Hyphenation drift
-  for (const [formA, formB] of HYPHEN_PAIRS) {
-    const reA = new RegExp(`\\b${formA.replace(/-/g, "-")}\\b`, "gi");
-    const reB = new RegExp(`\\b${formB.replace(/\s+/g, "\\s+")}\\b`, "gi");
+  for (const { formA, formB, reA, reB } of COMPILED_HYPHEN_PAIRS) {
     const hitsA: Hit[] = [];
     const hitsB: Hit[] = [];
     for (const m of masked.matchAll(reA)) {

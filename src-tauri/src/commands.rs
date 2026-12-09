@@ -37,12 +37,19 @@ impl AppState {
 
 #[tauri::command]
 pub fn get_settings(state: State<AppState>) -> AppResult<Settings> {
-    Ok(state.settings.lock().unwrap().clone())
+    let s = state
+        .settings
+        .lock()
+        .map_err(|_| AppError::msg("settings lock poisoned"))?;
+    Ok(s.clone())
 }
 
 #[tauri::command]
 pub fn save_settings(state: State<AppState>, settings: Settings) -> AppResult<Settings> {
-    let mut s = state.settings.lock().unwrap();
+    let mut s = state
+        .settings
+        .lock()
+        .map_err(|_| AppError::msg("settings lock poisoned"))?;
     // Library path is owned by open/close and Paper Intelligence by assistant_*; keep them.
     *s = s.merged_from_ui(settings);
     s.save()?;
@@ -73,12 +80,18 @@ pub fn open_library(state: State<AppState>, path: String) -> AppResult<LibraryIn
     crate::settings::guard_not_production_library(&root)?;
     let lib = Library::open(&root)?;
     let info = lib.info()?;
-    let mut guard = state.library.lock().unwrap();
+    let mut guard = state
+        .library
+        .lock()
+        .map_err(|_| AppError::msg("library lock poisoned"))?;
     if let Some(old) = guard.take() {
         old.close();
     }
     *guard = Some(lib);
-    let mut s = state.settings.lock().unwrap();
+    let mut s = state
+        .settings
+        .lock()
+        .map_err(|_| AppError::msg("settings lock poisoned"))?;
     s.remember_library(&info.root);
     s.save()?;
     Ok(info)
@@ -86,16 +99,27 @@ pub fn open_library(state: State<AppState>, path: String) -> AppResult<LibraryIn
 
 #[tauri::command]
 pub fn current_library(state: State<AppState>) -> AppResult<Option<LibraryInfo>> {
-    let guard = state.library.lock().unwrap();
+    let guard = state
+        .library
+        .lock()
+        .map_err(|_| AppError::msg("library lock poisoned"))?;
     guard.as_ref().map(|l| l.info()).transpose()
 }
 
 #[tauri::command]
 pub fn close_library(state: State<AppState>) -> AppResult<()> {
-    if let Some(lib) = state.library.lock().unwrap().take() {
+    if let Some(lib) = state
+        .library
+        .lock()
+        .map_err(|_| AppError::msg("library lock poisoned"))?
+        .take()
+    {
         lib.close();
     }
-    let mut s = state.settings.lock().unwrap();
+    let mut s = state
+        .settings
+        .lock()
+        .map_err(|_| AppError::msg("settings lock poisoned"))?;
     s.library_path = None;
     s.save()
 }

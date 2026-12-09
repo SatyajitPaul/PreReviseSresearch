@@ -291,8 +291,12 @@ impl Library {
         if dir.exists() {
             let trash = self.root.join("projects").join(".trash");
             fs::create_dir_all(&trash)?;
-            let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S");
-            fs::rename(&dir, trash.join(format!("{}-{stamp}", p.slug)))?;
+            let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S-%3f");
+            fs::rename(&dir, trash.join(format!("{}-{stamp}", p.slug))).map_err(|e| {
+                AppError::msg(format!(
+                    "Could not move project folder to trash (close any open PDF or file inside it and try again): {e}"
+                ))
+            })?;
         }
         self.conn.execute("DELETE FROM projects WHERE id = ?1", [id])?;
         Ok(())
@@ -319,10 +323,17 @@ impl Library {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        // Write-then-rename so a crash never leaves a half-written file.
-        let tmp = path.with_extension("prr-tmp");
+        // Write-then-rename using a per-file temp name (so main.tex and main.bib never collide).
+        let file_name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "file".into());
+        let tmp = path.with_file_name(format!(".{file_name}.prr-tmp"));
         fs::write(&tmp, content)?;
-        fs::rename(&tmp, &path)?;
+        if let Err(e) = fs::rename(&tmp, &path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(e.into());
+        }
         Ok(())
     }
 
@@ -468,14 +479,9 @@ impl Library {
                 fs::write(target, &bib)?;
             }
         }
-        self.conn
-            .execute("DELETE FROM project_items WHERE project_id = ?1", [id])?;
-        for it in &items {
-            self.conn.execute(
-                "INSERT OR IGNORE INTO project_items (project_id, item_id) VALUES (?1, ?2)",
-                params![id, it.id],
-            )?;
-        }
+        // Note: `project_items` holds explicit user-managed paper links/roles/notes (relations.rs),
+        // while `\cite{}` occurrences are scanned live from `.tex` files; do not delete or overwrite
+        // `project_items` during bibliography sync.
         // Library entries only reach the PDF if some bibliography file is ours to write.
         let library_only = if generated.is_empty() {
             items.iter().map(|i| i.citekey.clone()).collect()

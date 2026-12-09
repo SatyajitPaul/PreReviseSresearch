@@ -69,10 +69,19 @@ export default function TrackerBoard() {
   // ---------- pointer drag (no HTML5 DnD: Tauri's file-drop handler eats it on Windows) ----------
   const dragRef = useRef<Drag | null>(null);
   dragRef.current = drag;
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(
+    () => () => {
+      dragCleanupRef.current?.();
+      dragCleanupRef.current = null;
+    },
+    [],
+  );
 
   const onCardPointerDown = useCallback(
     (e: React.PointerEvent<HTMLElement>, card: TrackerCard) => {
       if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
+      dragCleanupRef.current?.();
       const el = e.currentTarget;
       const rect = el.getBoundingClientRect();
       const start = { x: e.clientX, y: e.clientY };
@@ -102,7 +111,9 @@ export default function TrackerBoard() {
         el.removeEventListener("pointerup", up);
         el.removeEventListener("pointercancel", cancel);
         window.removeEventListener("keydown", esc, true);
+        if (dragCleanupRef.current === cleanup) dragCleanupRef.current = null;
       };
+      dragCleanupRef.current = cleanup;
       const up = (ev: PointerEvent) => {
         cleanup();
         const d = dragRef.current;

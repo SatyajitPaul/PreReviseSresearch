@@ -357,6 +357,7 @@ pub async fn start_setup(app: &AppHandle, c: Ceiling) -> AppResult<AssistantStat
     ceiling::validate_within(&c, &max)?;
     update_pi(app, |pi| {
         pi.enabled = true;
+        pi.auto_download_declined = false;
         pi.mode = c.mode;
         pi.setup_ceiling = Some(c.clone());
         pi.ceiling = Some(c);
@@ -408,6 +409,7 @@ pub async fn list_models(app: &AppHandle) -> AppResult<ModelList> {
 /// shows up on the next status as safeMode / hardwareChanged.
 pub fn apply_enable(pi: &mut PaperIntelligenceSettings) {
     pi.enabled = true;
+    pi.auto_download_declined = false;
 }
 
 pub async fn enable(app: &AppHandle) -> AppResult<AssistantStatus> {
@@ -417,7 +419,10 @@ pub async fn enable(app: &AppHandle) -> AppResult<AssistantStatus> {
 
 pub async fn disable(app: &AppHandle) -> AppResult<AssistantStatus> {
     rt(app).shutdown();
-    update_pi(app, |pi| pi.enabled = false)?;
+    update_pi(app, |pi| {
+        pi.enabled = false;
+        pi.auto_download_declined = true;
+    })?;
     emit_state(app).await
 }
 
@@ -457,7 +462,12 @@ pub async fn remove_data(app: &AppHandle, scope: RemoveScope) -> AppResult<Assis
             tauri::async_runtime::spawn_blocking(|| remove_dir_if_exists(&paths::data_dir()))
                 .await
                 .map_err(join_err)??;
-            update_pi(app, |pi| *pi = PaperIntelligenceSettings::default())?;
+            update_pi(app, |pi| {
+                *pi = PaperIntelligenceSettings {
+                    auto_download_declined: true,
+                    ..Default::default()
+                };
+            })?;
         }
     }
     emit_state(app).await
@@ -502,6 +512,87 @@ fn model_parts(m: &CatalogModel, installed: &[String]) -> Vec<Part> {
 
 fn emit_progress(app: &AppHandle, p: &JobProgress) {
     let _ = app.emit(EVENT_PROGRESS, p);
+}
+
+/// Quietly downloads the tiny starter model (`STARTER_MODEL_ID`) in the background if no
+/// generator model is installed yet, keeping the installer small while making Paper
+/// Intelligence work out of the box even on 4 GB RAM devices.
+///
+/// Returns `Ok(Some(job_id))` when a background download was started, or `Ok(None)` when
+/// skipped (already installed, user declined/disabled, active job, unsupported platform,
+/// or insufficient free disk space).
+pub async fn ensure_starter_model(app: &AppHandle) -> AppResult<Option<String>> {
+    let runtime = rt(app);
+    if runtime.active_progress().is_some() {
+        return Ok(None);
+    }
+    let pi = pi_snapshot(app);
+    if pi.auto_download_declined {
+        return Ok(None);
+    }
+    let c = catalog::load_bundled()?;
+    if !platform_supported(&c, std::env::consts::OS, std::env::consts::ARCH) {
+        return Ok(None);
+    }
+    let installed = tauri::async_runtime::spawn_blocking({
+        let c = c.clone();
+        move || installed_files(&c)
+    })
+    .await
+    .map_err(join_err)?;
+
+    // Already have at least one generator on disk: nothing to auto-fetch.
+    if c.models
+        .iter()
+        .any(|m| m.role == ModelRole::Generator && catalog::is_installed(m, &installed))
+    {
+        return Ok(None);
+    }
+
+    let Some(starter) = c.models.iter().find(|m| m.id == STARTER_MODEL_ID) else {
+        return Ok(None);
+    };
+
+    let profile = runtime.profile_effective_disk().await?;
+    if profile.device_class == DeviceClass::Unsupported {
+        return Ok(None);
+    }
+    let proposal = ceiling::propose(&profile, CeilingMode::Balanced);
+    // Keep at least 2 GB of extra disk buffer beyond the starter model so we never crowd a tight drive.
+    if !catalog::support(starter, &proposal.ceiling, &profile).supported
+        || profile.free_disk_gb < starter.requirements.disk_gb + 2.0
+    {
+        return Ok(None);
+    }
+
+    if !pi.enabled || pi.ceiling.is_none() || pi.setup_ceiling.is_none() {
+        let mut prepared = false;
+        update_pi(app, |pi| {
+            if pi.auto_download_declined {
+                return;
+            }
+            pi.enabled = true;
+            if pi.setup_ceiling.is_none() {
+                pi.setup_ceiling = Some(proposal.ceiling.clone());
+            }
+            if pi.ceiling.is_none() {
+                pi.mode = proposal.ceiling.mode;
+                pi.ceiling = Some(proposal.ceiling.clone());
+            }
+            if pi.hardware_fingerprint.is_none() {
+                pi.hardware_fingerprint = Some(profile.fingerprint.clone());
+            }
+            prepared = true;
+        })?;
+        if !prepared {
+            return Ok(None);
+        }
+    }
+
+    match start_download(app, STARTER_MODEL_ID.to_string()).await {
+        Ok(job_id) => Ok(Some(job_id)),
+        Err(_) => Ok(None),
+    }
 }
 
 /// Start (or join) the download job for `model_id`. Returns the job id. The job is
@@ -733,15 +824,29 @@ async fn run_download(
                 .await
                 .map_err(join_err)??;
             let id = r.id.clone();
-            update_pi(app, |pi| pi.runtime_id = Some(id))?;
+            if cancel.load(Ordering::Relaxed) {
+                return Err(AppError::msg("cancelled"));
+            }
+            update_pi(app, |pi| {
+                if pi.enabled {
+                    pi.runtime_id = Some(id);
+                }
+            })?;
         }
         base += part.size;
     }
 
-    // Everything is on disk: make this model the active one.
+    if cancel.load(Ordering::Relaxed) {
+        return Err(AppError::msg("cancelled"));
+    }
+
+    // Everything is on disk: make this model the active one (only if still enabled).
     let c = catalog::load_bundled()?;
     let installed = installed_files(&c);
     update_pi(app, |pi| {
+        if !pi.enabled {
+            return;
+        }
         match model.role {
             ModelRole::Generator => {
                 if pi.generator_model_id.as_deref() != Some(model.id.as_str()) {
@@ -885,7 +990,7 @@ pub async fn calibrate(app: &AppHandle, model_id: String) -> AppResult<Calibrati
                 None => message.push_str(" No smaller model fits your ceiling."),
             }
         }
-        if supported {
+        if supported && !cancel.load(Ordering::Relaxed) {
             let embedder_id = c
                 .models
                 .iter()
@@ -893,6 +998,9 @@ pub async fn calibrate(app: &AppHandle, model_id: String) -> AppResult<Calibrati
                 .map(|e| e.id.clone());
             let cal = calibration.clone();
             update_pi(app, |pi| {
+                if !pi.enabled {
+                    return;
+                }
                 pi.calibration = Some(cal);
                 pi.setup_complete = true;
                 pi.generator_model_id = Some(model.id.clone());
@@ -1017,8 +1125,8 @@ mod unit {
             Some(SafeModeReason::HardwareChanged)
         );
 
-        // Tiny machine: nothing fits even at the maximum.
-        let tiny = profile(4.0, 2, 100.0);
+        // Tiny machine (2 GB RAM): nothing fits even at the maximum.
+        let tiny = profile(2.0, 2, 100.0);
         assert_eq!(derive_state(&pi, &tiny, &c, &[], 0, None).1, Some(SafeModeReason::DeviceBelowMinimum));
 
         pi.setup_complete = false;

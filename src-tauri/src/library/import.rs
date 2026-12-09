@@ -81,7 +81,7 @@ impl Library {
         };
         let total = incoming.len();
         let mut memberships = vec![];
-        self.conn.execute_batch("BEGIN")?;
+        let tx = self.conn.unchecked_transaction()?;
         for (n, inc) in incoming.into_iter().enumerate() {
             let source_cols = inc.source_collections.clone();
             match self.ingest(inc, &mut summary) {
@@ -97,7 +97,7 @@ impl Library {
                 progress(n + 1, total);
             }
         }
-        self.conn.execute_batch("COMMIT")?;
+        tx.commit()?;
         Ok((summary, memberships))
     }
 

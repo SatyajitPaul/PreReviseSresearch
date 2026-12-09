@@ -134,47 +134,52 @@ pub fn build_revision_diff_pdf(
     from_commit: &str,
     to_commit: Option<&str>,
 ) -> AppResult<RevisionDiffResult> {
-    let repo = super::snapshots::open_repo(project_dir)?
-        .ok_or_else(|| AppError::msg("This project has no snapshots yet"))?;
+    let (old_tex, new_tex, from_short, to_label) = {
+        let lock = super::snapshots::project_lock(project_dir);
+        let _guard = super::snapshots::hold(&lock);
+        let repo = super::snapshots::open_repo(project_dir)?
+            .ok_or_else(|| AppError::msg("This project has no snapshots yet"))?;
 
-    let from_c = find_commit(&repo, from_commit)?;
-    let from_short = short_oid(from_c.id());
-    let from_tree = from_c.tree()?;
+        let from_c = find_commit(&repo, from_commit)?;
+        let from_short = short_oid(from_c.id());
+        let from_tree = from_c.tree()?;
 
-    let to_trimmed = to_commit.map(str::trim).filter(|s| !s.is_empty());
-    let (to_tree_opt, to_label) = match to_trimmed {
-        Some(id) => {
-            let to_c = find_commit(&repo, id)?;
-            let label = short_oid(to_c.id());
-            (Some(to_c.tree()?), label)
-        }
-        None => (None, "working".to_string()),
-    };
+        let to_trimmed = to_commit.map(str::trim).filter(|s| !s.is_empty());
+        let (to_tree_opt, to_label) = match to_trimmed {
+            Some(id) => {
+                let to_c = find_commit(&repo, id)?;
+                let label = short_oid(to_c.id());
+                (Some(to_c.tree()?), label)
+            }
+            None => (None, "working".to_string()),
+        };
 
-    let old_src = TexSource::GitTree(&repo, &from_tree);
-    let mut visited_old = HashSet::new();
-    let old_tex = inline_includes(&old_src, main_file, 0, &mut visited_old).ok_or_else(|| {
-        AppError::msg(format!(
-            "Main file {main_file} not found in snapshot {from_short}"
-        ))
-    })?;
+        let old_src = TexSource::GitTree(&repo, &from_tree);
+        let mut visited_old = HashSet::new();
+        let old_tex = inline_includes(&old_src, main_file, 0, &mut visited_old).ok_or_else(|| {
+            AppError::msg(format!(
+                "Main file {main_file} not found in snapshot {from_short}"
+            ))
+        })?;
 
-    let mut visited_new = HashSet::new();
-    let new_tex = match to_tree_opt.as_ref() {
-        Some(tree) => {
-            let new_src = TexSource::GitTree(&repo, tree);
-            inline_includes(&new_src, main_file, 0, &mut visited_new).ok_or_else(|| {
-                AppError::msg(format!(
-                    "Main file {main_file} not found in snapshot {to_label}"
-                ))
-            })?
-        }
-        None => {
-            let new_src = TexSource::Workdir(project_dir);
-            inline_includes(&new_src, main_file, 0, &mut visited_new).ok_or_else(|| {
-                AppError::msg(format!("Main file {main_file} not found in project folder"))
-            })?
-        }
+        let mut visited_new = HashSet::new();
+        let new_tex = match to_tree_opt.as_ref() {
+            Some(tree) => {
+                let new_src = TexSource::GitTree(&repo, tree);
+                inline_includes(&new_src, main_file, 0, &mut visited_new).ok_or_else(|| {
+                    AppError::msg(format!(
+                        "Main file {main_file} not found in snapshot {to_label}"
+                    ))
+                })?
+            }
+            None => {
+                let new_src = TexSource::Workdir(project_dir);
+                inline_includes(&new_src, main_file, 0, &mut visited_new).ok_or_else(|| {
+                    AppError::msg(format!("Main file {main_file} not found in project folder"))
+                })?
+            }
+        };
+        (old_tex, new_tex, from_short, to_label)
     };
 
     let (diff_tex, additions, deletions) = generate_latex_diff(&old_tex, &new_tex);

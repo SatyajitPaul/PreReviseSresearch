@@ -51,6 +51,7 @@ fn git_command(cwd: Option<&Path>) -> Command {
         cmd.current_dir(dir);
     }
     cmd.env("GIT_TERMINAL_PROMPT", "0")
+        .env("GCM_INTERACTIVE", "never")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

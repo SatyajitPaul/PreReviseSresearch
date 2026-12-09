@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "2026.12.09-2",
+  "catalogVersion": "2026.12.09-3",
   "defaultEmbedderId": "nomic-embed-text-v1.5-q8",
   "qualityRubric": {
     "sizeThresholdsB": [2.0, 5.0, 12.0],
@@ -89,6 +89,40 @@
     }
   ],
   "models": [
+    {
+      "id": "qwen3-0.6b-q4km",
+      "name": "Qwen3 0.6B (Starter)",
+      "role": "generator",
+      "capabilities": ["text"],
+      "files": [
+        {
+          "url": "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/50968a4468ef4233ed78cd7c3de230dd1d61a56b/Qwen3-0.6B-Q4_K_M.gguf",
+          "fileName": "Qwen3-0.6B-Q4_K_M.gguf",
+          "sizeBytes": 396705472,
+          "sha256": "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a"
+        }
+      ],
+      "officialSource": "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF",
+      "license": "Apache-2.0",
+      "requirements": { "ramGb": 0.9, "vramGb": null, "diskGb": 0.5 },
+      "quality": {
+        "paramsB": 0.6,
+        "quant": "Q4_K_M",
+        "benchmarkScore": null,
+        "sources": [
+          { "name": "Qwen3 technical report", "url": "https://arxiv.org/abs/2505.09388", "date": "2025-05-14" }
+        ]
+      },
+      "speedEstimates": {
+        "appleSilicon": { "minTps": 60, "maxTps": 110 },
+        "windowsGpu": { "minTps": 70, "maxTps": 150 },
+        "windowsCpu": { "minTps": 18, "maxTps": 40 }
+      },
+      "confidenceThresholds": { "retrievalMin": 0.35, "answerMin": 0.82 },
+      "maxContext": 32768,
+      "indexSecondsEstimate": null,
+      "recommended": false
+    },
     {
       "id": "qwen2.5-1.5b-instruct-q4km",
       "name": "Qwen2.5 1.5B Instruct",

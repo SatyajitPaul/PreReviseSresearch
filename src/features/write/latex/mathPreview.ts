@@ -894,9 +894,18 @@ export function renderLatexMathHtml(tex: string): string {
 export function latexMathHoverExtension(): Extension {
   return hoverTooltip(
     (view, pos): Tooltip | null => {
-      const doc = view.state.doc.toString();
-      const match = findMathAtOffset(doc, pos);
-      if (!match) return null;
+      // Slice a bounded window around the hover offset so large documents aren't stringified on hover.
+      const windowRadius = 4096;
+      const winStart = Math.max(0, pos - windowRadius);
+      const winEnd = Math.min(view.state.doc.length, pos + windowRadius);
+      const slice = view.state.doc.sliceString(winStart, winEnd);
+      const local = findMathAtOffset(slice, pos - winStart);
+      if (!local) return null;
+      const match: MathSpan = {
+        ...local,
+        from: local.from + winStart,
+        to: local.to + winStart,
+      };
 
       return {
         pos: match.from,

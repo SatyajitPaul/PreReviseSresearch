@@ -34,15 +34,20 @@ pub struct PdfAnnotExportResult {
 /// Returns `(output_pdf_bytes, annotations_written, pages_updated)`.
 /// If `annotations` is empty (or none target a valid page with finite geometry),
 /// returns an exact copy of `src_pdf` with `(0, 0)`.
-pub fn embed_annotations_in_pdf(
+fn build_incremental_suffix(
     src_pdf: &[u8],
     annotations: &[Annotation],
 ) -> AppResult<(Vec<u8>, usize, usize)> {
     if annotations.is_empty() {
-        return Ok((src_pdf.to_vec(), 0, 0));
+        return Ok((Vec::new(), 0, 0));
     }
 
     let mut index = PdfIndex::parse(src_pdf)?;
+    if index.encrypted {
+        return Err(AppError::msg(
+            "Cannot embed annotations into an encrypted or password-protected PDF.",
+        ));
+    }
     let pages = index.collect_pages()?;
     if pages.is_empty() {
         return Err(AppError::msg("PDF contains no readable pages"));
@@ -64,18 +69,17 @@ pub fn embed_annotations_in_pdf(
     }
 
     if by_page.is_empty() {
-        return Ok((src_pdf.to_vec(), 0, 0));
+        return Ok((Vec::new(), 0, 0));
     }
 
     let (root_num, root_gen) = index
         .root
         .ok_or_else(|| AppError::msg("Could not determine PDF /Root object"))?;
 
-    // Preserve ALL original PDF bytes untouched at the start of the output buffer.
-    let mut out = Vec::with_capacity(src_pdf.len() + by_page.len() * 512);
-    out.extend_from_slice(src_pdf);
-    if !out.ends_with(b"\n") && !out.ends_with(b"\r") {
-        out.push(b'\n');
+    let base_len = src_pdf.len();
+    let mut suffix = Vec::with_capacity(by_page.len() * 512 + 256);
+    if !src_pdf.ends_with(b"\n") && !src_pdf.ends_with(b"\r") {
+        suffix.push(b'\n');
     }
 
     let mut next_obj_num = index.next_obj_num();
@@ -93,11 +97,11 @@ pub fn embed_annotations_in_pdf(
                 .checked_add(1)
                 .ok_or_else(|| AppError::msg("PDF object number overflow"))?;
 
-            let offset = out.len();
+            let offset = base_len + suffix.len();
             written_xref.insert(obj_num, (offset, 0));
-            let _ = writeln!(out_str_sink(&mut out), "{obj_num} 0 obj");
-            out.extend_from_slice(dict_str.as_bytes());
-            out.extend_from_slice(b"\nendobj\n");
+            let _ = writeln!(out_str_sink(&mut suffix), "{obj_num} 0 obj");
+            suffix.extend_from_slice(dict_str.as_bytes());
+            suffix.extend_from_slice(b"\nendobj\n");
 
             new_refs.push(obj_num);
             annotations_written += 1;
@@ -106,52 +110,117 @@ pub fn embed_annotations_in_pdf(
         let updated_page_dict =
             patch_page_dict_annots(&page.dict_bytes, &new_refs, &mut index)?;
 
-        let page_offset = out.len();
+        let page_offset = base_len + suffix.len();
         written_xref.insert(page.obj_num, (page_offset, page.gen));
-        let _ = writeln!(out_str_sink(&mut out), "{} {} obj", page.obj_num, page.gen);
-        out.extend_from_slice(&updated_page_dict);
-        out.extend_from_slice(b"\nendobj\n");
+        let _ = writeln!(out_str_sink(&mut suffix), "{} {} obj", page.obj_num, page.gen);
+        suffix.extend_from_slice(&updated_page_dict);
+        suffix.extend_from_slice(b"\nendobj\n");
         pages_updated += 1;
     }
 
-    // Write ISO 32000-1 incremental xref table with exact 20-byte entries.
-    let xref_offset = out.len();
-    out.extend_from_slice(b"xref\n");
+    let xref_offset = base_len + suffix.len();
+    if index.prev_is_xref_stream {
+        // ISO 32000-1 §7.5.8: when the previous cross-reference section is an XRef stream,
+        // the incremental update must also use an XRef stream.
+        let xref_obj_num = next_obj_num;
+        next_obj_num = next_obj_num
+            .checked_add(1)
+            .ok_or_else(|| AppError::msg("PDF object number overflow"))?;
+        written_xref.insert(xref_obj_num, (xref_offset, 0));
 
-    let entries: Vec<(u32, usize, u16)> = written_xref
-        .into_iter()
-        .map(|(obj, (off, gen))| (obj, off, gen))
-        .collect();
+        let entries: Vec<(u32, usize, u16)> = written_xref
+            .into_iter()
+            .map(|(obj, (off, gen))| (obj, off, gen))
+            .collect();
 
-    let mut run_start = 0usize;
-    while run_start < entries.len() {
-        let mut run_end = run_start + 1;
-        while run_end < entries.len() && entries[run_end].0 == entries[run_end - 1].0 + 1 {
-            run_end += 1;
+        let mut index_str = String::new();
+        let mut stream_bytes = Vec::with_capacity(entries.len() * 11);
+        let mut run_start = 0usize;
+        while run_start < entries.len() {
+            let mut run_end = run_start + 1;
+            while run_end < entries.len() && entries[run_end].0 == entries[run_end - 1].0 + 1 {
+                run_end += 1;
+            }
+            let first_obj = entries[run_start].0;
+            let count = run_end - run_start;
+            if !index_str.is_empty() {
+                index_str.push(' ');
+            }
+            let _ = write!(index_str, "{first_obj} {count}");
+            for &(_, off, gen) in &entries[run_start..run_end] {
+                stream_bytes.push(1u8); // type 1: uncompressed in-use object
+                stream_bytes.extend_from_slice(&(off as u64).to_be_bytes());
+                stream_bytes.extend_from_slice(&gen.to_be_bytes());
+            }
+            run_start = run_end;
         }
-        let first_obj = entries[run_start].0;
-        let count = run_end - run_start;
-        let _ = writeln!(out_str_sink(&mut out), "{first_obj} {count}");
-        for &(_, off, gen) in &entries[run_start..run_end] {
-            let _ = writeln!(out_str_sink(&mut out), "{off:010} {gen:05} n ");
+
+        let mut dict = format!(
+            "{xref_obj_num} 0 obj\n<< /Type /XRef /Size {next_obj_num} /W [1 8 2] /Index [{index_str}] /Length {} /Root {root_num} {root_gen} R",
+            stream_bytes.len()
+        );
+        if let Some((info_num, info_gen)) = index.info {
+            let _ = write!(dict, " /Info {info_num} {info_gen} R");
         }
-        run_start = run_end;
+        let _ = write!(dict, " /Prev {} >>\nstream\n", index.prev_xref);
+        suffix.extend_from_slice(dict.as_bytes());
+        suffix.extend_from_slice(&stream_bytes);
+        let _ = write!(
+            out_str_sink(&mut suffix),
+            "\nendstream\nendobj\nstartxref\n{xref_offset}\n%%EOF\n"
+        );
+    } else {
+        // Write ISO 32000-1 incremental xref table with exact 20-byte entries.
+        suffix.extend_from_slice(b"xref\n");
+
+        let entries: Vec<(u32, usize, u16)> = written_xref
+            .into_iter()
+            .map(|(obj, (off, gen))| (obj, off, gen))
+            .collect();
+
+        let mut run_start = 0usize;
+        while run_start < entries.len() {
+            let mut run_end = run_start + 1;
+            while run_end < entries.len() && entries[run_end].0 == entries[run_end - 1].0 + 1 {
+                run_end += 1;
+            }
+            let first_obj = entries[run_start].0;
+            let count = run_end - run_start;
+            let _ = writeln!(out_str_sink(&mut suffix), "{first_obj} {count}");
+            for &(_, off, gen) in &entries[run_start..run_end] {
+                let _ = writeln!(out_str_sink(&mut suffix), "{off:010} {gen:05} n ");
+            }
+            run_start = run_end;
+        }
+
+        // Write trailer, startxref, and %%EOF.
+        let mut trailer = format!(
+            "trailer\n<< /Size {next_obj_num} /Root {root_num} {root_gen} R"
+        );
+        if let Some((info_num, info_gen)) = index.info {
+            let _ = write!(trailer, " /Info {info_num} {info_gen} R");
+        }
+        let _ = write!(
+            trailer,
+            " /Prev {} >>\nstartxref\n{xref_offset}\n%%EOF\n",
+            index.prev_xref
+        );
+        suffix.extend_from_slice(trailer.as_bytes());
     }
 
-    // Write trailer, startxref, and %%EOF.
-    let mut trailer = format!(
-        "trailer\n<< /Size {next_obj_num} /Root {root_num} {root_gen} R"
-    );
-    if let Some((info_num, info_gen)) = index.info {
-        let _ = write!(trailer, " /Info {info_num} {info_gen} R");
-    }
-    let _ = write!(
-        trailer,
-        " /Prev {} >>\nstartxref\n{xref_offset}\n%%EOF\n",
-        index.prev_xref
-    );
-    out.extend_from_slice(trailer.as_bytes());
+    Ok((suffix, annotations_written, pages_updated))
+}
 
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn embed_annotations_in_pdf(
+    src_pdf: &[u8],
+    annotations: &[Annotation],
+) -> AppResult<(Vec<u8>, usize, usize)> {
+    let (suffix, annotations_written, pages_updated) =
+        build_incremental_suffix(src_pdf, annotations)?;
+    let mut out = Vec::with_capacity(src_pdf.len() + suffix.len());
+    out.extend_from_slice(src_pdf);
+    out.extend_from_slice(&suffix);
     Ok((out, annotations_written, pages_updated))
 }
 
@@ -163,21 +232,44 @@ pub fn export_annotated_pdf(
     annotations: &[Annotation],
 ) -> AppResult<PdfAnnotExportResult> {
     let src_bytes = std::fs::read(src_pdf_path)?;
-    let (out_bytes, annotations_written, pages_updated) =
-        embed_annotations_in_pdf(&src_bytes, annotations)?;
+    let (suffix, annotations_written, pages_updated) =
+        build_incremental_suffix(&src_bytes, annotations)?;
 
     if let Some(parent) = dest_pdf_path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)?;
         }
     }
-    std::fs::write(dest_pdf_path, &out_bytes)?;
+    let file_name = dest_pdf_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("export.pdf");
+    let tmp = dest_pdf_path.with_file_name(format!(".{file_name}.{}.prr-tmp", std::process::id()));
+    let write_res = (|| -> std::io::Result<u64> {
+        use std::io::Write;
+        let mut f = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
+        f.write_all(&src_bytes)?;
+        f.write_all(&suffix)?;
+        f.flush()?;
+        Ok((src_bytes.len() + suffix.len()) as u64)
+    })();
+    let bytes_written = match write_res {
+        Ok(n) => n,
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e.into());
+        }
+    };
+    if let Err(e) = std::fs::rename(&tmp, dest_pdf_path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.into());
+    }
 
     Ok(PdfAnnotExportResult {
         out_path: dest_pdf_path.to_string_lossy().into_owned(),
         annotations_written,
         pages_updated,
-        bytes_written: out_bytes.len() as u64,
+        bytes_written,
     })
 }
 
@@ -489,6 +581,8 @@ struct PdfIndex<'a> {
     trailer_size: u32,
     root: Option<(u32, u16)>,
     info: Option<(u32, u16)>,
+    prev_is_xref_stream: bool,
+    encrypted: bool,
     objects: HashMap<u32, ObjLocation>,
     objstm_cache: HashMap<u32, HashMap<u32, Vec<u8>>>,
     scanned_fallback: bool,
@@ -510,6 +604,8 @@ impl<'a> PdfIndex<'a> {
             trailer_size: 0,
             root: None,
             info: None,
+            prev_is_xref_stream: false,
+            encrypted: false,
             objects: HashMap::new(),
             objstm_cache: HashMap::new(),
             scanned_fallback: false,
@@ -562,6 +658,9 @@ impl<'a> PdfIndex<'a> {
         {
             self.parse_classic_xref(&mut parser)
         } else {
+            if xref_pos == self.prev_xref {
+                self.prev_is_xref_stream = true;
+            }
             self.parse_xref_stream(&mut parser)
         }
     }
@@ -748,6 +847,9 @@ impl<'a> PdfIndex<'a> {
         if self.info.is_none() {
             self.info = dict.dict_get("Info").and_then(PdfVal::as_ref);
         }
+        if dict.dict_get("Encrypt").is_some() {
+            self.encrypted = true;
+        }
     }
 
     fn extract_stream_bytes(&mut self, after_dict_pos: usize, dict: &PdfVal) -> Option<Vec<u8>> {
@@ -873,8 +975,9 @@ impl<'a> PdfIndex<'a> {
         }
 
         let mut hdr = PdfParser::new(&data[..first]);
-        let mut entries: Vec<(u32, usize)> = Vec::with_capacity(count);
-        for _ in 0..count {
+        let safe_count = count.min(first / 2);
+        let mut entries: Vec<(u32, usize)> = Vec::with_capacity(safe_count);
+        for _ in 0..safe_count {
             let Some(obj_num) = hdr.read_u32() else {
                 break;
             };
@@ -1152,10 +1255,14 @@ fn apply_decode_parms(data: Vec<u8>, dict: &PdfVal) -> Option<Vec<u8>> {
         return None;
     }
 
-    let bpp = (colors * bpc).div_ceil(8).max(1);
-    let row_bytes = (columns * colors * bpc).div_ceil(8);
+    let cb = colors.checked_mul(bpc)?;
+    let bpp = cb.div_ceil(8).max(1);
+    let row_bytes = columns.checked_mul(cb)?.div_ceil(8);
     if row_bytes == 0 {
         return Some(Vec::new());
+    }
+    if row_bytes > data.len() {
+        return None;
     }
 
     if predictor == 2 && bpc == 8 {
@@ -2153,45 +2260,113 @@ mod tests {
         assert!(written.starts_with(&src));
     }
 
-    /// Parses every subsection in the appended `xref` table at `xref_offset` and
-    /// verifies that every entry is 20 bytes and points to the exact `N G obj` header.
+    #[test]
+    fn embed_rejects_encrypted_pdf_cleanly() {
+        let (src, _) = build_two_page_classic_pdf(false);
+        let needle = b"/Root 1 0 R";
+        let pos = find_subslice(&src, needle).expect("/Root in trailer");
+        let mut encrypted = Vec::with_capacity(src.len() + 20);
+        encrypted.extend_from_slice(&src[..pos + needle.len()]);
+        encrypted.extend_from_slice(b" /Encrypt 99 0 R");
+        encrypted.extend_from_slice(&src[pos + needle.len()..]);
+        let annots = vec![sample_annot(
+            1,
+            1,
+            "highlight",
+            "yellow",
+            vec![Rect { x1: 72.0, y1: 700.0, x2: 200.0, y2: 714.0 }],
+            "Encrypted test",
+            "",
+        )];
+        let err = embed_annotations_in_pdf(&encrypted, &annots).unwrap_err();
+        assert!(err.to_string().to_lowercase().contains("encrypted"), "{err}");
+    }
+
+    /// Parses every subsection in the appended `xref` table or `/Type /XRef` stream at
+    /// `xref_offset` and verifies that every entry points to the exact `N G obj` header.
     fn verify_appended_xref_offsets(pdf: &[u8], xref_offset: usize) {
         let mut p = PdfParser::new_at(pdf, xref_offset);
-        assert!(p.starts_with(b"xref"));
-        p.pos += 4;
-        p.skip_ws_and_comments();
-
-        let mut verified = 0usize;
-        while !p.starts_with(b"trailer") {
-            let first = p.read_u32().expect("subsection first");
-            let count = p.read_u32().expect("subsection count");
+        if p.starts_with(b"xref") {
+            p.pos += 4;
             p.skip_ws_and_comments();
-            for i in 0..count {
-                let entry_start = p.pos;
-                let expected_obj = first + i;
-                let off = p.read_usize().expect("entry offset");
-                let gen = p.read_u16().expect("entry gen");
+
+            let mut verified = 0usize;
+            while !p.starts_with(b"trailer") {
+                let first = p.read_u32().expect("subsection first");
+                let count = p.read_u32().expect("subsection count");
                 p.skip_ws_and_comments();
-                assert_eq!(p.peek(), Some(b'n'));
-                p.pos += 1;
-                // Verify exact 20-byte ISO 32000-1 xref entry (`nnnnnnnnnn ggggg n \n`).
-                assert_eq!(
-                    &pdf[entry_start + 18..entry_start + 20],
-                    b" \n",
-                    "xref entry must be 20 bytes ending in SP+LF"
-                );
-                p.pos = entry_start + 20;
+                for i in 0..count {
+                    let entry_start = p.pos;
+                    let expected_obj = first + i;
+                    let off = p.read_usize().expect("entry offset");
+                    let gen = p.read_u16().expect("entry gen");
+                    p.skip_ws_and_comments();
+                    assert_eq!(p.peek(), Some(b'n'));
+                    p.pos += 1;
+                    // Verify exact 20-byte ISO 32000-1 xref entry (`nnnnnnnnnn ggggg n \n`).
+                    assert_eq!(
+                        &pdf[entry_start + 18..entry_start + 20],
+                        b" \n",
+                        "xref entry must be 20 bytes ending in SP+LF"
+                    );
+                    p.pos = entry_start + 20;
 
-                let expected_hdr = format!("{expected_obj} {gen} obj");
-                assert!(
-                    pdf[off..].starts_with(expected_hdr.as_bytes()),
-                    "xref offset {off} did not point to `{expected_hdr}` (found `{}`)",
-                    String::from_utf8_lossy(&pdf[off..(off + 24).min(pdf.len())])
-                );
-                verified += 1;
+                    let expected_hdr = format!("{expected_obj} {gen} obj");
+                    assert!(
+                        pdf[off..].starts_with(expected_hdr.as_bytes()),
+                        "xref offset {off} did not point to `{expected_hdr}` (found `{}`)",
+                        String::from_utf8_lossy(&pdf[off..(off + 24).min(pdf.len())])
+                    );
+                    verified += 1;
+                }
+                p.skip_ws_and_comments();
             }
+            assert!(verified > 0, "expected at least one xref entry");
+        } else {
+            let (xref_obj, _) = p.parse_indirect_obj_header().expect("xref stream obj header");
+            let dict = p.parse_value().expect("xref stream dict");
+            assert_eq!(dict.dict_get("Type").and_then(PdfVal::as_name), Some("XRef"));
+            let idx = dict
+                .dict_get("Index")
+                .and_then(PdfVal::as_array)
+                .expect("xref stream /Index");
+            let len = dict
+                .dict_get("Length")
+                .and_then(PdfVal::as_usize)
+                .expect("xref stream /Length");
             p.skip_ws_and_comments();
+            assert!(p.starts_with(b"stream\n"));
+            let stream = &pdf[p.pos + 7..p.pos + 7 + len];
+            let mut cursor = 0usize;
+            let mut verified = 0usize;
+            let mut saw_self = false;
+            let mut k = 0usize;
+            while k + 1 < idx.len() {
+                let first = idx[k].as_u32().expect("index first");
+                let count = idx[k + 1].as_u32().expect("index count");
+                k += 2;
+                for i in 0..count {
+                    let entry = &stream[cursor..cursor + 11];
+                    cursor += 11;
+                    assert_eq!(entry[0], 1, "expected type-1 uncompressed xref entry");
+                    let off = read_be_uint(&entry[1..9]) as usize;
+                    let gen = read_be_uint(&entry[9..11]) as u16;
+                    let expected_obj = first + i;
+                    if expected_obj == xref_obj {
+                        assert_eq!(off, xref_offset);
+                        saw_self = true;
+                    }
+                    let expected_hdr = format!("{expected_obj} {gen} obj");
+                    assert!(
+                        pdf[off..].starts_with(expected_hdr.as_bytes()),
+                        "xref stream offset {off} did not point to `{expected_hdr}`"
+                    );
+                    verified += 1;
+                }
+            }
+            assert_eq!(cursor, stream.len());
+            assert!(saw_self, "XRef stream must index itself");
+            assert!(verified > 0, "expected at least one xref stream entry");
         }
-        assert!(verified > 0, "expected at least one xref entry");
     }
 }

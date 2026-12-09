@@ -199,6 +199,7 @@ pub fn run() {
             assistant_commands::assistant_start_setup,
             assistant_commands::assistant_list_models,
             assistant_commands::assistant_download_model,
+            assistant_commands::assistant_ensure_starter_model,
             assistant_commands::assistant_cancel_job,
             assistant_commands::assistant_calibrate,
             assistant_commands::assistant_set_ceiling,

@@ -33,6 +33,7 @@ export function aiScoreTone(score: number | null | undefined): {
 
 export function AiScoreBadge({
   score,
+  flaggedCount,
   scanning = false,
   active = false,
   compact = false,
@@ -40,6 +41,7 @@ export function AiScoreBadge({
   title,
 }: {
   score: number | null | undefined;
+  flaggedCount?: number;
   scanning?: boolean;
   active?: boolean;
   compact?: boolean;
@@ -53,7 +55,9 @@ export function AiScoreBadge({
       ? compact
         ? "AI"
         : "AI Check"
-      : `AI ${score}%`;
+      : flaggedCount != null && !compact
+        ? `AI ${score}% · ${flaggedCount} flagged`
+        : `AI ${score}%`;
 
   return (
     <button
@@ -64,7 +68,7 @@ export function AiScoreBadge({
         title ??
         (score == null
           ? "Run offline AI writing detector (100% local, works on low-spec hardware)"
-          : `Offline AI estimate: ${score}% (${tone.label}). Click to highlight suspected passages.`)
+          : `Offline AI estimate: ${score}% (${tone.label})${flaggedCount != null ? ` · ${flaggedCount} flagged passage${flaggedCount === 1 ? "" : "s"}` : ""}. Click to inspect & humanize passages.`)
       }
       className={clsx(
         "inline-flex items-center gap-1 rounded-md border px-2 font-medium transition",

@@ -456,6 +456,7 @@ function NotesEditor({ itemId }: { itemId: number }) {
     saveNote.mutate(text, {
       onSuccess: () => setStatus((s) => (s === "saving" ? "saved" : s)),
       onError: (e) => {
+        latest.current ??= text;
         setStatus("dirty");
         toast.error(errorMessage(e));
       },

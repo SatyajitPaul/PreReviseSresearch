@@ -66,6 +66,12 @@ pub fn plan(model: &CatalogModel, ceiling: &Ceiling) -> RuntimePlan {
 ///   memory-bandwidth saturation on high-core-count workstations.
 pub fn plan_for_device(model: &CatalogModel, ceiling: &Ceiling, profile: &DeviceProfile) -> RuntimePlan {
     let mut p = plan(model, ceiling);
+    // On tight memory ceilings (e.g. 4 GB RAM machines running the 0.6B starter model),
+    // cap context and batch size so KV-cache + scratch buffers stay well below 1 GB RSS.
+    if ceiling.ram_gb <= 1.5 {
+        p.ctx_size = p.ctx_size.min(1024);
+        p.batch_size = p.batch_size.min(128);
+    }
     if !ceiling.gpu || profile.device_class == DeviceClass::MacIntel {
         p.gpu_layers = 0;
         p.threads = p.threads.clamp(1, 16);
