@@ -129,11 +129,22 @@ impl AssistantRuntime {
         .await
         .map_err(join_err)?;
         if let Some(b) = free {
-            p.free_disk_gb = b as f64 / BYTES_PER_GB;
+            p.free_disk_gb = b as f64 / DISK_BYTES_PER_GB;
             if let Some(c) = lock(&self.0.profile).as_mut() {
                 c.free_disk_gb = p.free_disk_gb;
             }
         }
+        Ok(p)
+    }
+
+    /// Profile whose `free_disk_gb` also counts the disk Paper Intelligence already uses
+    /// (its own files are part of its budget), the same view `derive_state` takes.
+    async fn profile_effective_disk(&self) -> AppResult<DeviceProfile> {
+        let mut p = self.profile_fresh_disk().await?;
+        let used = tauri::async_runtime::spawn_blocking(|| paths::dir_size(&paths::data_dir()))
+            .await
+            .map_err(join_err)?;
+        p.free_disk_gb += used as f64 / DISK_BYTES_PER_GB;
         Ok(p)
     }
 }
@@ -180,14 +191,20 @@ pub fn installed_files(c: &Catalog) -> Vec<String> {
     out
 }
 
-fn platform_runtime<'a>(c: &'a Catalog, p: &DeviceProfile) -> Option<&'a CatalogRuntime> {
-    catalog::runtime_for(c, &p.os, &p.arch)
+/// The catalog runtime for this build's OS/arch (no hardware probing).
+fn platform_runtime(c: &Catalog) -> Option<&CatalogRuntime> {
+    catalog::runtime_for(c, std::env::consts::OS, std::env::consts::ARCH)
+}
+
+/// §16.5: a runtime exists for `os`/`arch`. Pure, never probes hardware.
+pub fn platform_supported(c: &Catalog, os: &str, arch: &str) -> bool {
+    catalog::runtime_for(c, os, arch).is_some()
 }
 
 /// The platform runtime is extracted (or a developer `PRR_LLAMA_SERVER` override is set).
-pub fn runtime_installed(c: &Catalog, p: &DeviceProfile) -> bool {
+pub fn runtime_installed(c: &Catalog) -> bool {
     runtime::env_override().is_some()
-        || platform_runtime(c, p).is_some_and(|r| runtime::installed_server_path(r).is_file())
+        || platform_runtime(c).is_some_and(|r| runtime::installed_server_path(r).is_file())
 }
 
 // ---------------------------------------------------------------------------
@@ -216,7 +233,7 @@ pub fn derive_state(
     }
     // Disk already used by Paper Intelligence counts as available to it.
     let mut budget_profile = profile.clone();
-    budget_profile.free_disk_gb += disk_used_bytes as f64 / BYTES_PER_GB;
+    budget_profile.free_disk_gb += disk_used_bytes as f64 / DISK_BYTES_PER_GB;
     let max = ceiling::propose(&budget_profile, CeilingMode::Performance).ceiling;
     let any_fits = c.models.iter().filter(|m| m.role == ModelRole::Generator).any(|m| {
         if catalog::is_installed(m, installed) {
@@ -254,17 +271,35 @@ pub fn derive_state(
 
 pub async fn status(app: &AppHandle) -> AppResult<AssistantStatus> {
     let runtime = rt(app);
-    let profile = runtime.profile().await?;
     let pi = pi_snapshot(app);
+    let active = runtime.active_progress();
+    status_with(pi, active, || runtime.profile()).await
+}
+
+/// Status from a settings snapshot. `get_profile` (hardware probing: sysinfo, pmset,
+/// PowerShell) is only called when Paper Intelligence is enabled (§16.5).
+pub async fn status_with<F, Fut>(
+    pi: PaperIntelligenceSettings,
+    active: Option<JobProgress>,
+    get_profile: F,
+) -> AppResult<AssistantStatus>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = AppResult<DeviceProfile>>,
+{
     let c = catalog::load_bundled()?;
-    let (installed, disk_used) = tauri::async_runtime::spawn_blocking({
+    let (installed, disk_used, rt_installed) = tauri::async_runtime::spawn_blocking({
         let c = c.clone();
-        move || (installed_files(&c), paths::dir_size(&paths::data_dir()))
+        move || (installed_files(&c), paths::dir_size(&paths::data_dir()), runtime_installed(&c))
     })
     .await
     .map_err(join_err)?;
-    let active = runtime.active_progress();
-    let (state, reason) = derive_state(&pi, &profile, &c, &installed, disk_used, active.as_ref());
+    let (state, reason) = if pi.enabled {
+        let profile = get_profile().await?;
+        derive_state(&pi, &profile, &c, &installed, disk_used, active.as_ref())
+    } else {
+        (AssistantState::Off, None)
+    };
     let installed_model_ids = c
         .models
         .iter()
@@ -281,10 +316,11 @@ pub async fn status(app: &AppHandle) -> AppResult<AssistantStatus> {
         setup_ceiling: pi.setup_ceiling,
         generator_model_id: pi.generator_model_id,
         embedder_model_id: pi.embedder_model_id,
-        runtime_installed: runtime_installed(&c, &profile),
+        runtime_installed: rt_installed,
         installed_model_ids,
         calibration: pi.calibration,
         active_job: active,
+        platform_supported: platform_supported(&c, std::env::consts::OS, std::env::consts::ARCH),
         catalog_version: c.catalog_version,
         policy_version: POLICY_VERSION.to_string(),
         disk_used_bytes: disk_used,
@@ -303,16 +339,21 @@ pub async fn emit_state(app: &AppHandle) -> AppResult<AssistantStatus> {
 // ---------------------------------------------------------------------------
 
 pub async fn propose_ceiling(app: &AppHandle, mode: CeilingMode) -> AppResult<CeilingProposal> {
-    let p = rt(app).profile_fresh_disk().await?;
+    let p = rt(app).profile_effective_disk().await?;
     Ok(ceiling::propose(&p, mode))
 }
 
+/// Disk tolerance when validating the setup pick, so free-disk drift between the proposal
+/// shown and the click doesn't reject it.
+const SETUP_DISK_TOLERANCE_GB: f64 = 0.5;
+
 pub async fn start_setup(app: &AppHandle, c: Ceiling) -> AppResult<AssistantStatus> {
-    let profile = rt(app).profile_fresh_disk().await?;
+    let profile = rt(app).profile_effective_disk().await?;
     if profile.device_class == DeviceClass::Unsupported {
         return Err(AppError::msg("Paper Intelligence isn't available on this platform yet."));
     }
-    let max = ceiling::propose(&profile, CeilingMode::Performance).ceiling;
+    let mut max = ceiling::propose(&profile, CeilingMode::Performance).ceiling;
+    max.disk_gb += SETUP_DISK_TOLERANCE_GB;
     ceiling::validate_within(&c, &max)?;
     update_pi(app, |pi| {
         pi.enabled = true;
@@ -341,7 +382,7 @@ pub async fn reset_safe_defaults(app: &AppHandle) -> AppResult<AssistantStatus> 
     let max = pi_snapshot(app)
         .setup_ceiling
         .ok_or_else(|| AppError::msg("Run Paper Intelligence setup first."))?;
-    let profile = rt(app).profile_fresh_disk().await?;
+    let profile = rt(app).profile_effective_disk().await?;
     let c = ceiling::safe_defaults(&profile, &max);
     update_pi(app, |pi| {
         pi.mode = c.mode;
@@ -359,8 +400,19 @@ pub async fn list_models(app: &AppHandle) -> AppResult<ModelList> {
         .clone()
         .unwrap_or_else(|| ceiling::propose(&profile, CeilingMode::Balanced).ceiling);
     let installed = installed_files(&c);
-    let rt_installed = runtime_installed(&c, &profile);
+    let rt_installed = runtime_installed(&c);
     Ok(catalog::model_list(&c, &ceiling, &profile, &installed, rt_installed, pi.calibration.as_ref()))
+}
+
+/// §16.5: `enabled = true`, keeping setup, models and calibration. A hardware downgrade
+/// shows up on the next status as safeMode / hardwareChanged.
+pub fn apply_enable(pi: &mut PaperIntelligenceSettings) {
+    pi.enabled = true;
+}
+
+pub async fn enable(app: &AppHandle) -> AppResult<AssistantStatus> {
+    update_pi(app, apply_enable)?;
+    emit_state(app).await
 }
 
 pub async fn disable(app: &AppHandle) -> AppResult<AssistantStatus> {
@@ -486,8 +538,8 @@ pub async fn start_download(app: &AppHandle, model_id: String) -> AppResult<Stri
     }
 
     let mut parts = Vec::new();
-    if !runtime_installed(&c, &profile) {
-        let r = platform_runtime(&c, &profile)
+    if !runtime_installed(&c) {
+        let r = platform_runtime(&c)
             .ok_or_else(|| AppError::msg("Paper Intelligence isn't available on this platform yet."))?;
         let ext = match r.archive {
             ArchiveKind::TarGz => "tar.gz",
@@ -512,7 +564,7 @@ pub async fn start_download(app: &AppHandle, model_id: String) -> AppResult<Stri
     parts.extend(model_parts(&model, &installed));
 
     let total: u64 = parts.iter().map(|p| p.size).sum();
-    let needed_gb = total as f64 / BYTES_PER_GB;
+    let needed_gb = total as f64 / DISK_BYTES_PER_GB;
     if needed_gb > profile.free_disk_gb + 0.01 {
         return Err(AppError::msg(format!(
             "Not enough free disk space: needs about {} GB, {} GB is free.",
@@ -687,7 +739,7 @@ pub async fn calibrate(app: &AppHandle, model_id: String) -> AppResult<Calibrati
     if !catalog::is_installed(&model, &installed) {
         return Err(AppError::msg(format!("Download {} before calibrating it.", model.name)));
     }
-    let server = runtime::server_path(platform_runtime(&c, &profile)).ok_or_else(|| {
+    let server = runtime::server_path(platform_runtime(&c)).ok_or_else(|| {
         AppError::msg("The Paper Intelligence runtime isn't installed. Download a model to install it.")
     })?;
     let model_path = paths::models_dir().join(&model.files[0].file_name);
@@ -901,7 +953,7 @@ mod unit {
         let p = profile(16.0, 8, 5.5);
         let installed = files_of(&c, "qwen3-4b-q4km");
         let pi = ready_settings(&profile(16.0, 8, 12.0), "qwen3-4b-q4km");
-        let used = (2.8 * BYTES_PER_GB) as u64;
+        let used = (2.8 * DISK_BYTES_PER_GB) as u64;
         assert_eq!(derive_state(&pi, &p, &c, &installed, used, None).0, AssistantState::Ready);
     }
 

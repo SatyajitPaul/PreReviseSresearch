@@ -205,6 +205,7 @@ pub fn run() {
             assistant_commands::assistant_reset_safe_defaults,
             assistant_commands::assistant_disable,
             assistant_commands::assistant_remove_data,
+            assistant_commands::assistant_enable,
         ])
         .build(tauri::generate_context!())
         .expect("error while building PreReviseResearch");

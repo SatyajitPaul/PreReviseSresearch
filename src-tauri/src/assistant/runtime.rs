@@ -13,13 +13,17 @@ pub(crate) fn installed_server_path(rt: &CatalogRuntime) -> PathBuf {
 }
 
 /// `PRR_LLAMA_SERVER` developer override, when it points at an existing file.
+/// Honoured in debug builds only (§16.5).
 pub(crate) fn env_override() -> Option<PathBuf> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
     std::env::var_os("PRR_LLAMA_SERVER")
         .map(PathBuf::from)
         .filter(|p| p.is_file())
 }
 
-/// Find llama-server, in order: env `PRR_LLAMA_SERVER` (file must exist), the installed
+/// Find llama-server, in order: env `PRR_LLAMA_SERVER` (debug builds only; file must exist), the installed
 /// runtime `paths::runtime_dir(id)/server_rel_path`, then `llama-server[.exe]` on PATH.
 pub fn server_path(installed: Option<&CatalogRuntime>) -> Option<PathBuf> {
     if let Some(p) = env_override() {

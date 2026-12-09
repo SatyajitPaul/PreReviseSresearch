@@ -141,6 +141,8 @@ pub async fn run(
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
+    // TODO(Phase 4): put the server in a Windows Job Object (memory limit, kill-on-close,
+    // below-normal priority) and lower its priority / QoS on macOS (contract §5 layer 3).
     let child = cmd
         .spawn()
         .map_err(|e| AppError::msg(format!("Couldn't start the Paper Intelligence runtime: {e}")))?;

@@ -40,7 +40,7 @@ pub fn profile_device() -> DeviceProfile {
     let cpu_brand = if cpu_brand.is_empty() { "Unknown CPU".to_string() } else { cpu_brand };
     let gpu = probe_gpu(&os, &arch, &cpu_brand);
     let free_disk_gb = free_disk_bytes(&crate::settings::config_dir())
-        .map(|b| b as f64 / BYTES_PER_GB)
+        .map(|b| b as f64 / DISK_BYTES_PER_GB)
         .unwrap_or(0.0);
     let device_class = device_class(&os, &arch, &gpu);
 

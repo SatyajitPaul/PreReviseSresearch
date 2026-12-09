@@ -145,8 +145,8 @@ pub async fn download_file(
             return Err(AppError::msg(format!(
                 "Not enough free disk space for {}: needs about {} GB, {} GB is free.",
                 file_label(dest),
-                fmt_num(needed as f64 / BYTES_PER_GB),
-                fmt_num(free as f64 / BYTES_PER_GB)
+                fmt_num(needed as f64 / DISK_BYTES_PER_GB),
+                fmt_num(free as f64 / DISK_BYTES_PER_GB)
             )));
         }
     }
@@ -241,24 +241,37 @@ pub async fn download_file(
     }
     out.flush()?;
     let file = out.into_inner().map_err(|e| AppError::Io(e.into_error()))?;
-    file.sync_all()?;
-    drop(file);
-    if cancel.load(Ordering::Relaxed) && done < expected_size {
-        return Err(AppError::msg("cancelled"));
-    }
-    on_progress(done, expected_size);
+    let complete = done == expected_size;
+    let sha_ok = complete && to_hex(&hasher.finalize()) == expected_sha;
+    // fsync, verify and rename can take a while on big files: keep them off the async runtime.
+    let (part2, dest2) = (part.clone(), dest.to_path_buf());
+    tauri::async_runtime::spawn_blocking(move || -> AppResult<()> {
+        file.sync_all()?;
+        drop(file);
+        if !complete {
+            return Ok(());
+        }
+        if !sha_ok {
+            let _ = std::fs::remove_file(&part2);
+            return Err(integrity_error(&dest2));
+        }
+        finish_rename(&part2, &dest2)
+    })
+    .await
+    .map_err(|e| AppError::msg(e.to_string()))??;
 
-    if done < expected_size {
+    if !complete {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(AppError::msg("cancelled"));
+        }
+        on_progress(done, expected_size);
         return Err(AppError::msg(format!(
             "The download of {} ended early. Download again to resume.",
             file_label(dest)
         )));
     }
-    if to_hex(&hasher.finalize()) != expected_sha {
-        let _ = std::fs::remove_file(&part);
-        return Err(integrity_error(dest));
-    }
-    finish_rename(&part, dest)
+    on_progress(done, expected_size);
+    Ok(())
 }
 
 /// Lowercase hex SHA-256 of a file (streamed).
@@ -288,27 +301,13 @@ fn is_safe_relative(p: &Path) -> bool {
         && p.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
 }
 
-/// Whether a symlink at `entry` (relative to the archive root) pointing at `target`
-/// stays inside the archive root.
-fn symlink_stays_inside(entry: &Path, target: &Path) -> bool {
-    if target.is_absolute() || target.components().any(|c| matches!(c, Component::Prefix(_) | Component::RootDir)) {
-        return false;
-    }
-    let mut depth: i64 = 0;
-    let parent = entry.parent().unwrap_or(Path::new(""));
-    for c in parent.components().chain(target.components()) {
-        match c {
-            Component::Normal(_) => depth += 1,
-            Component::ParentDir => {
-                depth -= 1;
-                if depth < 0 {
-                    return false;
-                }
-            }
-            _ => {}
-        }
-    }
-    true
+/// Only plain sibling links are allowed (`libllama.dylib -> libllama.1.dylib`): the target
+/// must be a single file name in the same folder (an optional leading `./` is fine). Anything
+/// with `..`, a separator into another folder, or an absolute path is rejected, so a chain of
+/// links can never point outside the extraction folder.
+fn symlink_is_sibling(target: &Path) -> bool {
+    let mut normal = target.components().filter(|c| !matches!(c, Component::CurDir));
+    matches!((normal.next(), normal.next()), (Some(Component::Normal(_)), None))
 }
 
 #[cfg(unix)]
@@ -333,7 +332,8 @@ pub fn extract(archive: &Path, kind: ArchiveKind, dest_dir: &Path) -> AppResult<
     match kind {
         ArchiveKind::TarGz => {
             let mut ar = tar::Archive::new(flate2::read::GzDecoder::new(file));
-            ar.set_preserve_permissions(true);
+            // false ⇒ tar applies `mode & 0o777`: no setuid/setgid/sticky bits from the archive.
+            ar.set_preserve_permissions(false);
             ar.set_overwrite(true);
             for entry in ar.entries()? {
                 let mut entry = entry?;
@@ -345,7 +345,7 @@ pub fn extract(archive: &Path, kind: ArchiveKind, dest_dir: &Path) -> AppResult<
                 let et = entry.header().entry_type();
                 if et.is_symlink() {
                     let target = entry.link_name()?.ok_or_else(|| unsafe_entry(&name))?;
-                    if !symlink_stays_inside(&rel, &target) {
+                    if !symlink_is_sibling(&target) {
                         return Err(unsafe_entry(&name));
                     }
                 } else if et.is_hard_link() {
@@ -416,11 +416,13 @@ mod unit {
 
     #[test]
     fn symlink_containment() {
-        let e = Path::new("llama-b1/libfoo.dylib");
-        assert!(symlink_stays_inside(e, Path::new("libfoo.1.dylib")));
-        assert!(symlink_stays_inside(e, Path::new("../llama-b1/libfoo.1.dylib")));
-        assert!(!symlink_stays_inside(e, Path::new("../../etc/passwd")));
-        assert!(!symlink_stays_inside(e, Path::new("/etc/passwd")));
+        assert!(symlink_is_sibling(Path::new("libfoo.1.dylib")));
+        assert!(symlink_is_sibling(Path::new("./libfoo.1.dylib")));
+        assert!(!symlink_is_sibling(Path::new("../llama-b1/libfoo.1.dylib")));
+        assert!(!symlink_is_sibling(Path::new("sub/libfoo.dylib")));
+        assert!(!symlink_is_sibling(Path::new("../../etc/passwd")));
+        assert!(!symlink_is_sibling(Path::new("/etc/passwd")));
+        assert!(!symlink_is_sibling(Path::new("..")));
     }
 
     #[test]
@@ -440,7 +442,7 @@ mod unit {
             let lib = b"lib";
             let mut h = tar::Header::new_gnu();
             h.set_size(lib.len() as u64);
-            h.set_mode(0o644);
+            h.set_mode(0o4755); // setuid must be dropped
             h.set_cksum();
             b.append_data(&mut h, "llama-b1/libggml.0.dylib", &lib[..]).unwrap();
             let mut h = tar::Header::new_gnu();
@@ -460,6 +462,8 @@ mod unit {
             use std::os::unix::fs::PermissionsExt;
             let mode = std::fs::metadata(&server).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o755);
+            let lib_mode = std::fs::metadata(out.join("llama-b1/libggml.0.dylib")).unwrap().permissions().mode();
+            assert_eq!(lib_mode & 0o7777, 0o755, "setuid/setgid/sticky bits are dropped");
         }
     }
 

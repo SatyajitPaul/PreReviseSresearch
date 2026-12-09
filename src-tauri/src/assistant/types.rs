@@ -495,6 +495,8 @@ pub struct AssistantStatus {
     pub policy_version: String,
     /// Bytes used under the paper-intelligence data dir (models + runtime + index).
     pub disk_used_bytes: u64,
+    /// Cheap OS/arch check (a runtime exists for this platform); computed without probing hardware.
+    pub platform_supported: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

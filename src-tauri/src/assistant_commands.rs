@@ -63,6 +63,12 @@ pub async fn assistant_disable(app: AppHandle) -> AppResult<AssistantStatus> {
     service::disable(&app).await
 }
 
+/// Re-enable after Disable, keeping setup, models and calibration (§16.5).
+#[tauri::command]
+pub async fn assistant_enable(app: AppHandle) -> AppResult<AssistantStatus> {
+    service::enable(&app).await
+}
+
 #[tauri::command]
 pub async fn assistant_remove_data(app: AppHandle, scope: RemoveScope) -> AppResult<AssistantStatus> {
     service::remove_data(&app, scope).await

@@ -2493,3 +2493,58 @@ fn merged_from_ui_keeps_owned_fields() {
     assert_eq!(m.editor_font_size, 18);
     assert!(m.vim_mode);
 }
+
+// ===========================================================================
+// §16.5: platformSupported, no probing while off, assistant_enable
+// ===========================================================================
+
+#[test]
+fn platform_supported_from_os_arch_only() {
+    let c = cat();
+    assert!(service::platform_supported(&c, "macos", "aarch64"));
+    assert!(service::platform_supported(&c, "windows", "x86_64"));
+    assert!(!service::platform_supported(&c, "macos", "x86_64"), "Intel Mac");
+    assert!(!service::platform_supported(&c, "windows", "aarch64"), "Windows ARM");
+    assert!(!service::platform_supported(&c, "linux", "x86_64"));
+}
+
+#[test]
+fn status_does_not_probe_hardware_when_off() {
+    let pi = PaperIntelligenceSettings { enabled: false, ..full_pi() };
+    let probed = AtomicBool::new(false);
+    let s = tauri::async_runtime::block_on(service::status_with(pi, None, || {
+        probed.store(true, Ordering::SeqCst);
+        async { Ok(mac16()) }
+    }))
+    .unwrap();
+    assert!(!probed.load(Ordering::SeqCst), "profile must not be requested while off");
+    assert_eq!(s.state, AssistantState::Off);
+    assert_eq!(s.safe_mode_reason, None);
+    assert!(!s.enabled);
+    assert_eq!(
+        s.platform_supported,
+        service::platform_supported(&cat(), std::env::consts::OS, std::env::consts::ARCH)
+    );
+    assert_eq!(s.policy_version, POLICY_VERSION);
+}
+
+#[test]
+fn status_probes_when_enabled() {
+    let pi = PaperIntelligenceSettings { setup_complete: false, ..full_pi() };
+    let probed = AtomicBool::new(false);
+    let s = tauri::async_runtime::block_on(service::status_with(pi, None, || {
+        probed.store(true, Ordering::SeqCst);
+        async { Ok(mac16()) }
+    }))
+    .unwrap();
+    assert!(probed.load(Ordering::SeqCst));
+    assert_ne!(s.state, AssistantState::Off);
+}
+
+#[test]
+fn enable_keeps_setup_models_and_calibration() {
+    let mut pi = PaperIntelligenceSettings { enabled: false, ..full_pi() };
+    service::apply_enable(&mut pi);
+    assert!(pi.enabled);
+    assert_eq!(pi, full_pi(), "only `enabled` changes");
+}

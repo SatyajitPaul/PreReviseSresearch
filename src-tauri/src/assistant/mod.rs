@@ -34,8 +34,11 @@ pub const POLICY_VERSION: &str = "pi-policy-1";
 /// Minimum generation speed for a model to count as supported after calibration.
 pub const MIN_TOKENS_PER_SECOND: f64 = 2.0;
 
-/// Bytes per GB used for every RAM / disk figure in this module (binary GB, conservative).
+/// Bytes per GB for RAM figures (binary GB / GiB, matching how RAM is sold). §16.5.
 pub(crate) const BYTES_PER_GB: f64 = 1024.0 * 1024.0 * 1024.0;
+
+/// Bytes per GB for disk and file sizes (decimal GB, matching how disks are sold). §16.5.
+pub(crate) const DISK_BYTES_PER_GB: f64 = 1e9;
 
 /// At most one decimal, trailing ".0" dropped: 6.0 ⇒ "6", 3.5 ⇒ "3.5".
 pub(crate) fn fmt_num(n: f64) -> String {
