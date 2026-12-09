@@ -8,6 +8,8 @@
 //! or a model. `service` holds the app-side orchestration used by `assistant_commands.rs`.
 
 pub mod types;
+#[cfg(test)]
+mod tests;
 
 pub mod calibrate;
 pub mod catalog;
@@ -18,9 +20,6 @@ pub mod paths;
 pub mod quality;
 pub mod runtime;
 pub mod service;
-
-#[cfg(test)]
-mod tests;
 
 #[allow(unused_imports)] // re-exported to the submodules (and tests) through `use super::*`
 use crate::error::{AppError, AppResult};
