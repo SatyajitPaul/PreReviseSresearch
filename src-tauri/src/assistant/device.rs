@@ -157,18 +157,15 @@ pub(crate) fn win_path_matches_mount(target: &str, mount: &str) -> bool {
     m.ends_with('\\') || t.len() == m.len() || t.as_bytes()[m.len()] == b'\\'
 }
 
+#[cfg(windows)]
 fn path_matches_mount(target: &Path, mount: &Path) -> bool {
-    if target.starts_with(mount) {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        win_path_matches_mount(&target.to_string_lossy(), &mount.to_string_lossy())
-    }
-    #[cfg(not(windows))]
-    {
-        false
-    }
+    target.starts_with(mount)
+        || win_path_matches_mount(&target.to_string_lossy(), &mount.to_string_lossy())
+}
+
+#[cfg(not(windows))]
+fn path_matches_mount(target: &Path, mount: &Path) -> bool {
+    target.starts_with(mount)
 }
 
 /// Free bytes available to the caller on the volume holding `path`.
