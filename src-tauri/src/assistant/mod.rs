@@ -9,6 +9,8 @@
 #![allow(dead_code)] // contract stubs; remove once wired up
 
 pub mod types;
+#[cfg(test)]
+mod tests;
 
 use crate::error::AppResult;
 use std::path::{Path, PathBuf};
